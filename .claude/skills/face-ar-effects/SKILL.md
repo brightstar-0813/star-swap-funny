@@ -1,0 +1,78 @@
+---
+name: face-ar-effects
+description: How the real-time face effects in this repo are built (iris recolor, beard and eyebrow texture transfer, hair recolor) with MediaPipe Tasks and OpenCV, and how to verify them against target.png. Use when adding or changing an effect, touching landmark indices, mesh warping, masks, blending, landmark smoothing or frame-time performance in the facefx package.
+---
+
+# Face AR effects
+
+The app reads webcam frames, tracks the face with MediaPipe, edits a few regions of the live frame, and sends the result to a virtual camera. Everything runs on CPU. The dev machine has an Intel UHD 630 and no CUDA, so do not add GPU-only models.
+
+## Stack rules
+
+- MediaPipe 1.5 exposes only the Tasks API (`mediapipe.tasks.python.vision`). `mp.solutions` does not exist; do not import it.
+- Models live in `models/` and are downloaded by `facefx/models.py`. Both are Apache 2.0:
+  - `face_landmarker.task`: 478 landmarks, the last 10 are iris points.
+  - `hair_segmenter.tflite`: two confidence masks, `[background, hair]`. The selfie multiclass model also has a hair class but costs about 100 ms a frame here against 30 to 40 ms, with no better mask.
+- `VIDEO` running mode needs strictly increasing integer millisecond timestamps. Use `IMAGE` mode for still files.
+- Frames are BGR `uint8` everywhere outside the MediaPipe call. Convert to RGB only when building `mp.Image`.
+- Landmarks are `float32` arrays of shape `(478, 3)` in pixel units: x, y, and z scaled by image width (smaller z is nearer the camera).
+- Get contour indices from `vision.FaceLandmarksConnections` or `facefx/regions.py`. See [reference.md](reference.md) for the tables. MediaPipe "LEFT" means the subject's left, which is the right side of an unmirrored image.
+
+## Frame budget
+
+Target 30 fps at 1280x720, so about 33 ms per frame for everything. Measured on the dev machine with `bench`: landmarks 10 ms, shape 6 ms, hair and skin color 7 ms, beard/brows/marks/contour/sculpt 8 ms, eyes and lips 2 ms, total about 32 ms. There is no headroom left at 720p; anything new on the per-frame path has to pay for itself.
+
+- Work inside a crop around the region (eye boxes, lower-face box). Never process the full frame when a box will do.
+- Vectorize with numpy and OpenCV. No Python loops over pixels. Loops over triangles are fine only for `cv2.fillConvexPoly` into an ID buffer.
+- The hair model runs at half size on a worker thread (`AsyncHairMask`). The main loop takes the newest finished mask and moves it with a similarity transform from the landmarks it was made with to the current ones. Never call the segmenter on the main thread in live mode.
+- Do statistics (means, spreads) on a subsample, such as every third pixel.
+- On this machine a float32 numpy pass over a million values costs about 1 ms. Broadcasting an (h, w, 1) array against 3 channels is more than twice as slow as doing each channel in 2D and joining them with `cv2.merge`. For color changes over big boxes (hair, skin), work out the change at half size as a per-pixel gain and apply it with `imaging.apply_gain`, one saturating uint8 multiply.
+- `facefx/__init__.py` sets `OPENBLAS_NUM_THREADS=1` before numpy loads. With the default thread pool a 238x238 `np.linalg.solve` took 29 ms instead of 0.4 ms. Keep `facefx` imported before numpy in every entry point.
+- `cv2.resize` with `INTER_AREA` is about ten times slower when the size ratio is not a whole number (269 to 135 px, for example). Shrink with `imaging.shrink(img, f)`, which pads to a multiple of `f` first.
+- Python call overhead matters on small boxes: 14 separate `GaussianBlur` calls on an 80x90 patch cost more than the pixels. Group drawing by blur size and blur once per group (`sculpt.py`).
+- Measure with `python -m facefx bench` before and after a change that touches the per-frame path.
+
+## Techniques in use
+
+1. Mesh warp (`facefx/mesh.py`). The tessellation in `FaceLandmarksConnections.FACE_LANDMARKS_TESSELATION` is ordered triples of edges, giving 852 triangles. To move a texture from the reference face onto the live face: rasterize triangle IDs into an `int32` buffer over the destination box (far triangles first, sorted by mean z, so near ones win), compute one dst-to-src affine per triangle with a batched solve, build `map_x`/`map_y`, then call `cv2.remap` once. Pick a pyramid level of the texture that matches the live face scale, or stubble aliases into noise.
+2. Detail transfer for brows and marks (`facefx/effects/detail.py`). From the reference photo, estimate bare skin with a grayscale closing plus blur, and store `ratio = reference / skin`, clipped to at most 1. On the live frame apply `out = live * (1 - a + a * ratio)`. It only darkens and tints, so the live lighting and skin tone stay intact.
+   The beard (`BeardEffect`) uses two layers instead, because the ratio alone gave hairs drawn on bare skin that read as an orange smear on warm skin. In target.png the skin between the hairs is much darker and less red than the cheek (L 46 against 64), and the closing-based skin estimate hides that. `reference._beard_layers` stores hair coverage, shadow coverage (smoothed hair density) and three measured LAB colors: cheek, shadow, hair. Each frame those colors are re-expressed for the live skin with `adapt_color` and turned into per-channel gains, so the beard takes red out of the skin as a real one does. The texture is sampled half an octave softer (`blur_bias`) so stubble is no sharper than a webcam picture.
+3. Iris recolor (`facefx/effects/eyes.py`). Iris circle from landmarks 468 to 477, clipped by the eyelid polygon. The reference iris is stored as a radial LAB profile (8 rings), which keeps the hazel look: warmer near the pupil, different at the rim. Lightness is shifted, never multiplied, because dark brown irises sit near L=5. Pixels much lighter than the iris mean (sclera, catchlights) are excluded from stats and blend. Faint procedural radial streaks give a dark iris texture to lift. The outer band of the visible iris (`_EyeGeometry.rim`) is darkened (the limbal ring), gets only a little of the lift, and keeps more of the live color: its pixels are part sclera, and lifting or recoloring them leaves a pale ring that reads as a colored contact lens. The upper part is darkened for the lid shadow. Below a 12 px iris radius the pupil zone shrinks and the radial profile is flattened toward its mean, or the iris looks like a green ring around a dark hole.
+4. Hair recolor (`facefx/effects/hair.py`). LAB transfer inside the hair mask: a and b by mean and spread, L by a soft power curve so strand contrast survives a large lift. Pixels much lighter than the hair, and L above a ceiling, are held back so the mask edge does not leave a bright fringe. Chroma scales with lightness (warmer highlights, near-neutral shadows) so the color does not look like a flat dye. Stray strands outside the mask get the average hair color change times an edge matte, `(local background L - pixel L) / (background L - hair L)`; against a dark background the matte is 0 and they keep their color.
+5. Skin-relative color (`facefx/skin.py`). Iris and hair colors sampled from the reference are re-expressed relative to cheek skin and re-applied to the live skin tone. Without this, a gray-green iris copied as-is reads blue next to warm skin. Colors set explicitly in config.toml are used as given.
+6. Landmark smoothing (`facefx/smoothing.py`). A One Euro filter per coordinate. It removes jitter when still and keeps up with fast motion.
+7. Shape warp (`facefx/shape.py`). `ShapeDelta` aligns the reference landmarks to the user's plain photo (`source` in config.toml) with a 3D similarity (Umeyama) and keeps the per-point difference. Each frame the difference is rotated and scaled onto the live face, the `[shape]` sliders add their offsets, and a thin-plate spline through about 200 control points plus a fixed ring around the head moves the pixels. The spline is evaluated on a coarse grid, resized, and applied with one `cv2.remap` inside the ring's box, with cubic interpolation: bilinear resampling at sub-pixel offsets lost 15 to 18 percent of the fine skin texture and made the face look smoother than the rest of the picture. Every later effect uses the moved landmarks. `ShapeSliders` has 31 sliders (the list is `config.SHAPE_SLIDERS`), each a fraction of a local length, applied in an eye-aligned frame so they follow head roll. The coarse ones move whole features; the fine ones (`_fine_eyes`, `_fine_brows`, `_fine_nose`, `_fine_mouth`, `_fine_face`) move a few points each, weighted with smooth bumps along the feature. After that `_soften` lets unmoved mesh neighbors follow: each step a free point takes 0.75 times the mean of its mesh neighbors (a sparse sum over the tessellation edges), for `soften` steps, so a moved feature does not crease the skin next to it. Tests that check which points move use `soften=0`. A new slider only needs offsets for landmark indices; points outside `CONTROL` are ignored. In video mode `ShapeMorph` works the offsets out every second frame (`refresh_every`) and in between reuses them in the face's own frame (along and across the eye line, per eye distance), so head motion is followed exactly; a slider change forces a fresh calculation. For Original.jpg and target.png the measured difference is small (about 1 percent of face width); the sliders carry most of the visible change and are hand-set, not measured.
+8. Skin tone (`facefx/effects/skin_tone.py`). Shifts LAB toward the reference cheek color, as one per-channel gain, over the face, ears, neck and everything below the face down to the bottom of the picture. If the face changes and the neck does not, the face reads as a mask laid over the skin; check `out / in` brightness on cheek and neck, which should match (an L difference grows under any multiplicative lift and is the wrong test). Three zones pick the pixels: inside the face outline (minus eyes, brows, lips) a loose LAB color test, so pimples and redness move with the skin; under the jaw line `skin_hue_weight`, hue only, because shaded skin keeps its hue but has much more chroma per unit of lightness; elsewhere (ears, temples) hue as well, but only for pixels at least half as light as the cheek, which leaves dark hair out. The weight map is blurred slightly so pixel noise does not turn into blotches. Runs after hair, because the hair effect tells skin from hair by the live skin color.
+9. Contour (`facefx/effects/contour.py`). The reference's local shading, `blur(L, small) / blur(L, large)`, around the eye sockets and nose, divided by the live frame's own shading and applied as a factor through the mesh warp. It carries the lid crease and deeper sockets of the target.
+10. Spots stay out of the beard texture. `reference._beard_ratio` divides out round spots (moles, pimples) found with a morphological opening, otherwise the beard boost darkens them into a rash. The marks effect carries moles outside the beard area.
+11. Lip color (`facefx/effects/lip_color.py`). One LAB shift (a and b fully, L by half) inside the lips minus the mouth opening (`regions.LIPS_INNER`, dilated), so teeth and the inside of the mouth keep their color. The target lip color is sampled from the reference and adapted to the live skin; a chosen color is used as given.
+12. Picture adjustments (`facefx/effects/picture.py`), after all face effects, also when no face is found: one cached 3-channel LUT for brightness (gamma), contrast and warmth; saturation by mixing with gray; skin detail inside the face interior mask, as unsharp masking (positive) or a guided filter (negative). Each costs nothing at 0.
+13. Sculpt (`facefx/effects/sculpt.py`). Depth shading that a 2D warp cannot give: an upper eyelid crease drawn along the lid and lifted most in the middle, shadow at the inner eye corner and under the brow, a light ridge down the nose with darker sides, and a hollow under each cheekbone with a faint highlight above. Each part is a soft line or ellipse through the live landmarks, drawn at half size into one layer per blur size (the shade value is the fill), blurred once per layer, masked off the eye openings and applied as a brightness gain. All four amounts at 0 cost nothing. The European defaults (crease 0.8, socket 0.7, bridge 0.7, cheeks 0.4) were picked by eye on Original.jpg and a webcam-like frame.
+
+## Strength
+
+`split_strength()` in `facefx/imaging.py` turns an effect's strength into (blend, boost). Up to 1 it fades the effect in; above 1 the effect is fully on and the change from the live frame is multiplied (beard and brows: `ratio ** boost`; hair and eyes: target minus live mean, times boost, with hair chroma boosted half as much so it does not turn copper). The beard default is 1.4 and hair 1.3 because a real user's 640x360 laptop webcam made strength 1 nearly invisible. Eye boost goes mostly into color: lightness gets 30 percent of it, because a strongly lifted iris glows. Brows sit at 0.6: they also take the hair color through the hair effect, and more darkening made them look drawn on. Tune on `scripts/make_webcam_like.py` output, not only on the sharp Original.jpg.
+
+## Blending rules
+
+- Feather every mask (Gaussian blur or a soft radial falloff). A hard edge is the first thing a viewer notices.
+- Each effect has a strength from 0 to 1 that scales its alpha.
+- Pixels outside an effect's mask must come out unchanged.
+- When no face is found, return the input frame untouched. Never raise in the frame loop.
+
+## Verify every change
+
+1. `.venv\Scripts\python -m pytest -q`
+2. `.venv\Scripts\python -m facefx image Original.jpg -o outputs\result.jpg --compare outputs\compare.jpg`
+3. Open `outputs\compare.jpg` (Original, result, target side by side) and check each region against `target.png`: iris hue, beard density and edge, mustache over the upper lip, brow shape and color, hair color and the hairline, skin tone on face and neck, and the eye and nose shading. Look for seams, halos, color shifts outside masks and anything drawn over the lips or teeth.
+4. `.venv\Scripts\python -m facefx bench --source outputs\motion.mp4` for frame time. Generate the clip with `scripts\make_test_video.py` when no webcam is attached.
+5. For tracking and motion problems, `python -m facefx video outputs\motion.mp4 --side-by-side` and look at frames from the output.
+6. `python -m facefx reference` saves `outputs\reference_debug.jpg`: the masks tinted over the reference, and the combined darkening map. Check it after changing any mask.
+
+Zoom in when checking. A full-frame picture hides halos, flat color and misalignment; crop the eyes, hairline and jaw and upscale them.
+
+Report what you saw in the image, not what the code is meant to do.
+
+## Runtime changes
+
+The control panel changes effects while frames are flowing. Effect `enabled` and `strength`, `pipeline.master`, `pipeline.bypass`, the `ShapeSliders` fields (including `soften`), the `pipeline.sculpt` amounts and the `pipeline.picture` fields are plain attributes read every frame. Colors go through `FacePipeline.set_color(name, hex)` for eyes, hair, beard and lip_color ("" means the reference's own color), because they rebuild the iris profile, hair target or beard gains. `FacePipeline.current_config()` collects the live values and `config.save_config()` writes them into config.toml in place, keeping comments. A saved look is the same file format in `looks/`; `FacePipeline.apply_config()` takes every panel value from a loaded config. A new panel setting needs all four: a config field, `config_sections`, `current_config`/`apply_config`, and a panel row.

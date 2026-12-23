@@ -1,0 +1,141 @@
+FaceFX: live "target look" filter for video calls
+=================================================
+
+Works on Windows 10 or 11 with a webcam. No Python needed.
+
+First test (no setup)
+---------------------
+1. Unzip FaceFX-windows.zip anywhere, for example to the Desktop.
+2. Close any app that is using the webcam (Camera, Teams, Zoom, browser tabs).
+3. Double-click FaceFX.exe inside the FaceFX folder.
+   A black console window opens and lists the cameras it found, then after a
+   few seconds a preview window shows your webcam with the effects on.
+   If Windows SmartScreen warns about an unknown app, click
+   "More info", then "Run anyway".
+
+The preview window is what the other person will see (without the text at
+the top). Leave it open while you are in the call; closing it, or pressing q,
+stops the filter.
+
+A second window, "FaceFX controls", opens next to it. Its sliders change the
+look while you watch. They are on five tabs:
+   Colors and skin    eye, hair and beard color, eyebrow fullness, skin tone,
+                      shading of the target, moles, lip color
+   Eyes and brows     eye opening, size, tilt, upper and lower lid, inner
+                      corner, spacing; brow height, arch, inner ends,
+                      thickness; eyelid crease, eye socket depth
+   Nose and mouth     nose width, bridge, nostrils, tip, length, tip lift,
+                      bridge shading; mouth width, lips, corners, distance
+                      to the nose
+   Face               jaw, chin, cheekbones, temples, forehead, face length,
+                      cheek hollows; all shape and depth changes on/off;
+                      "Soft skin around changes" (how far the skin next to
+                      a moved feature follows it)
+   Picture and looks  brightness, contrast, warmth, saturation, smooth or
+                      sharp skin; saved looks
+Below the tabs: all effects stronger/weaker, and before/after.
+
+Each checkbox turns that effect on or off. The color picker ("Custom...")
+pauses the video until you close it, so pick colors before the call starts.
+"Save to config.toml" keeps your settings for next time. "Undo changes" goes
+back to the last saved settings. "Shapes and depth to 0" resets the face
+shape and depth sliders.
+
+Looks: "Save as look..." stores everything under a name. Pick a saved look
+from the list to switch to it at once. Two come with FaceFX:
+   European      the start-up look: lower, straighter brows, a deeper upper
+                 lid, a narrower nose, flatter cheekbones, a longer chin
+   Target only   the target's colors, beard and shading, no shape changes
+Closing the panel does not stop FaceFX; press p in the preview to bring it
+back.
+
+Keys (click the preview window first so it has focus):
+   1  eyes on/off       2  beard on/off      3  eyebrows on/off
+   4  moles on/off      5  hair color on/off
+   6  face shape on/off 7  skin tone on/off   8  eye and nose shading on/off
+   9  lip color on/off  0  depth shading on/off
+   space  all effects off/on (before/after)
+   [ and ]  weaker / stronger (all effects)
+   p  show the control panel again
+   c  switch to the next camera
+   s  save a snapshot to the "outputs" folder
+   q or Esc  quit
+
+If the preview is black, press c to try the next camera. FaceFX skips
+"OBS Virtual Camera" on its own, because reading from it gives a black
+picture. To always use one camera, put its number or part of its name in
+config.toml, e.g.   camera = "integrated"   (run "FaceFX.exe cameras" to
+see the list).
+
+Using it in a call (Zoom, Google Meet, Teams, Discord)
+------------------------------------------------------
+1. Install OBS Studio (free) from https://obsproject.com
+2. Open OBS once, click "Start Virtual Camera", then "Stop Virtual Camera",
+   and close OBS. Keep OBS closed from then on.
+3. Start FaceFX.exe. The console should say "Virtual camera started".
+   Check that the preview shows your face, not a black picture.
+4. Join the call, open the call app's video or camera settings and choose
+   "OBS Virtual Camera" instead of your normal webcam.
+   In a browser call (Google Meet etc.), reload the page if it is not in
+   the list.
+5. Your friend now sees the filtered picture. Use the keys in the preview
+   window during the call; space is a quick before/after reveal.
+
+Zoom and Teams may show your own view mirrored. That is only your view;
+the other person sees it the right way round.
+
+Without OBS the preview still works; only the call app cannot see it.
+
+Changing the look
+-----------------
+Quick change while running: [ makes all effects weaker, ] makes them stronger
+(shown as "strength" at the top of the preview).
+
+For lasting changes, edit config.toml (Notepad is fine) next to FaceFX.exe,
+then restart. Each effect has "enabled" and "strength":
+   0    off
+   1    the same amount of change as in target.png
+   1.5  half as much again (the beard default is 1.4)
+   2    twice as much
+   2.5  very strong
+
+The [shape] section has the face shape numbers, as fractions (0.1 = 10
+percent), and [sculpt] the depth shading (0 to 1.5). Each line in
+config.toml says which way its number moves the feature. The control panel
+sets the same values and is easier to use. Set any of them to 0 to leave
+that feature alone. Values beyond about 0.3 start to bend the skin around
+the feature.
+target.png is the look that is copied; replace it with another front-facing
+photo to copy a different look.
+
+Getting a clearer picture
+-------------------------
+The console says "Capturing WxH". If it is 640x360 or 640x480, the camera
+cannot do more and fine detail such as stubble gets lost. What helps:
+- Light on your face from the front (a lamp or window in front of you, not
+  behind you).
+- Sit so your face fills more of the picture.
+- An external USB webcam that does 1280x720 or more.
+
+Command line options (open a terminal in the FaceFX folder)
+-----------------------------------------------------------
+FaceFX.exe cameras                            list the webcams
+FaceFX.exe live --virtual-cam --source 1      use webcam number 1
+FaceFX.exe live --virtual-cam --mirror        mirror the preview only
+FaceFX.exe live --source Original.jpg         try the panel on a photo
+FaceFX.exe live --virtual-cam --no-panel      start without the control panel
+FaceFX.exe live --width 960 --height 540      if it runs slowly
+FaceFX.exe image Original.jpg --compare outputs\compare.jpg
+FaceFX.exe bench --source 0                   measure speed on your webcam
+
+If something goes wrong
+-----------------------
+Black preview: press c to switch camera, open the camera's privacy shutter,
+or set camera = "..." in config.toml.
+
+"No usable webcam found": another app is holding the camera, or Windows
+camera privacy settings block desktop apps (Settings > Privacy & security >
+Camera > "Let desktop apps access your camera").
+
+The console window stays open after an error so you can read the message.
+Take a screenshot of it if you need help.
