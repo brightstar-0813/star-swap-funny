@@ -2,9 +2,7 @@
 
 facefx changes your webcam image in real time so you look like `target.png`: green-hazel eyes, a stubble beard with a mustache, brown hair and brows, the target's lighter skin tone and the shading around its eyes and nose. It also changes the face shape: the starting "European" look has lower, straighter brows, a deeper upper lid with a visible crease, a narrower nose with a lit bridge, flatter cheekbones and a longer chin. It runs on the CPU and sends the result to a virtual webcam you can pick in Zoom, Google Meet, Teams or Discord.
 
-![original, result, target](outputs/compare.jpg)
-
-(Run the `image` command below once to create that picture.)
+![original, result, target](docs/compare.jpg)
 
 Everything is free and open source: MediaPipe face landmarks and hair segmentation (Apache 2.0), OpenCV and NumPy, pyvirtualcam, and OBS Studio for the virtual camera driver. The models download automatically on first run (about 4.5 MB).
 
