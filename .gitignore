@@ -5,3 +5,4 @@ models/
 outputs/
 build/
 dist/
+.sf/
