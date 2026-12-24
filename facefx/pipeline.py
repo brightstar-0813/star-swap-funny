@@ -7,7 +7,7 @@ import time
 import cv2
 import numpy as np
 
-from facefx.config import COLOR_EFFECTS, EFFECT_NAMES, PICTURE_KEYS, SCULPT_KEYS, SHAPE_SLIDERS, Config
+from facefx.config import COLOR_EFFECTS, EFFECT_NAMES, PICTURE_KEYS, SCULPT_KEYS, SHAPE_SLIDERS, SWAP_KEYS, Config
 from facefx.effects.contour import ContourEffect
 from facefx.effects.detail import BeardEffect, DetailEffect
 from facefx.effects.eyes import IrisProfile, IrisRecolor
@@ -16,6 +16,7 @@ from facefx.effects.lip_color import LipColor
 from facefx.effects.picture import PictureAdjust
 from facefx.effects.sculpt import Sculpt
 from facefx.effects.skin_tone import SkinTone
+from facefx.effects.swap import FaceSwap
 from facefx.imaging import hex_to_lab
 from facefx.mesh import MeshMapper
 from facefx.reference import StyleReference, build_reference
@@ -72,6 +73,8 @@ class FacePipeline:
                                   cfg.lip_color.enabled and (ref.lip_lab is not None or bool(cfg.lip_color.color)))
         self.picture = PictureAdjust(cfg.picture)
         self.sculpt = Sculpt(cfg.sculpt.strength, cfg.sculpt.enabled, **{k: getattr(cfg, k) for k in SCULPT_KEYS})
+        self.swap = FaceSwap(ref.image, ref.landmarks, cfg.swap.strength, cfg.swap.enabled,
+                             live=mode == "video", **{k: getattr(cfg, k) for k in SWAP_KEYS})
         for name in ("beard", "lip_color"):
             if getattr(cfg, name).color:
                 self.set_color(name, getattr(cfg, name).color)
@@ -92,6 +95,7 @@ class FacePipeline:
         out["contour"] = self.contour
         out["lip_color"] = self.lip_color
         out["sculpt"] = self.sculpt
+        out["swap"] = self.swap
         return out
 
     def set_color(self, name: str, color: str) -> None:
@@ -150,6 +154,8 @@ class FacePipeline:
         self.shape.sliders.soften = int(cfg.soften)
         for key in SCULPT_KEYS:
             setattr(self.sculpt, key, float(getattr(cfg, key)))
+        for key in SWAP_KEYS:
+            setattr(self.swap, key, float(getattr(cfg, key)))
         for key in PICTURE_KEYS:
             setattr(self.picture, key, float(getattr(cfg.picture, key)))
         self.master = 1.0
@@ -173,6 +179,8 @@ class FacePipeline:
         cfg.soften = int(self.shape.sliders.soften)
         for key, value in self.sculpt.values().items():
             setattr(cfg, key, round(value, 3))
+        for key in SWAP_KEYS:
+            setattr(cfg, key, round(float(getattr(self.swap, key)), 3))
         for key, value in self.picture.values().items():
             setattr(cfg.picture, key, round(value, 3))
         return cfg
@@ -228,7 +236,16 @@ class FacePipeline:
             else:
                 conf = self.segmenter.hair_mask(out)
 
-        # The shape warp goes first; every later effect uses the moved landmarks.
+        self.timings["prep"] = (time.perf_counter() - t) * 1000
+
+        t = time.perf_counter()
+        # The swap model must see the plain camera picture, so it goes first.
+        if landmarks is not None and self.swap.enabled:
+            self._scaled(self.swap, lambda: self.swap.apply(out, landmarks))
+        self.timings["swap"] = (time.perf_counter() - t) * 1000
+
+        t = time.perf_counter()
+        # Then the shape warp; every later effect uses the moved landmarks.
         if landmarks is not None and self.shape.enabled and self.shape.strength > 0:
             landmarks = self._scaled(self.shape, lambda: self.shape.apply(out, landmarks))
         self.timings["shape"] = (time.perf_counter() - t) * 1000

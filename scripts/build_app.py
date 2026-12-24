@@ -20,10 +20,18 @@ sys.path.insert(0, str(ROOT))
 
 
 def main() -> int:
-    from facefx.models import FACE_LANDMARKER, HAIR_SEGMENTER, model_path
+    from facefx.models import FACE_LANDMARKER, HAIR_SEGMENTER, SWAP_STUDENT, find_model, model_path
 
     for name in (FACE_LANDMARKER, HAIR_SEGMENTER):
         model_path(name)  # make sure both models are on disk before bundling
+
+    # Without the learned swap the app still runs, with the swap off.
+    bundled = [FACE_LANDMARKER, HAIR_SEGMENTER]
+    if find_model(SWAP_STUDENT):
+        bundled.append(SWAP_STUDENT)
+    else:
+        print("No learned face swap found (python -m facefx learn); building without it.")
+    sep = ";" if sys.platform == "win32" else ":"
 
     cmd = [
         sys.executable, "-m", "PyInstaller",
@@ -38,7 +46,8 @@ def main() -> int:
         "--collect-all", "mediapipe",
         "--collect-all", "pyvirtualcam",
         "--collect-all", "cv2_enumerate_cameras",
-        "--add-data", f"{ROOT / 'models'}{';' if sys.platform == 'win32' else ':'}models",
+        "--collect-all", "onnxruntime",
+        *(arg for name in bundled for arg in ("--add-data", f"{ROOT / 'models' / name}{sep}models")),
         "--exclude-module", "pytest",
         str(ROOT / "scripts" / "facefx_app.py"),
     ]

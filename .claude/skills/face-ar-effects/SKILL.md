@@ -1,11 +1,11 @@
 ---
 name: face-ar-effects
-description: How the real-time face effects in this repo are built (iris recolor, beard and eyebrow texture transfer, hair recolor) with MediaPipe Tasks and OpenCV, and how to verify them against target.png. Use when adding or changing an effect, touching landmark indices, mesh warping, masks, blending, landmark smoothing or frame-time performance in the facefx package.
+description: How the real-time face effects in this repo are built (neural face swap, iris recolor, beard and eyebrow texture transfer, hair recolor) with MediaPipe Tasks, ONNX Runtime and OpenCV, and how to verify them against target.png. Use when adding or changing an effect, touching landmark indices, mesh warping, masks, blending, landmark smoothing or frame-time performance in the facefx package.
 ---
 
 # Face AR effects
 
-The app reads webcam frames, tracks the face with MediaPipe, edits a few regions of the live frame, and sends the result to a virtual camera. Everything runs on CPU. The dev machine has an Intel UHD 630 and no CUDA, so do not add GPU-only models.
+The app reads webcam frames, tracks the face with MediaPipe, edits a few regions of the live frame, and sends the result to a virtual camera. Live video runs on the CPU only. The dev machine has an Intel UHD 770 and no CUDA, so do not add GPU-only models.
 
 ## Stack rules
 
@@ -48,6 +48,15 @@ Target 30 fps at 1280x720, so about 33 ms per frame for everything. Measured on 
 11. Lip color (`facefx/effects/lip_color.py`). One LAB shift (a and b fully, L by half) inside the lips minus the mouth opening (`regions.LIPS_INNER`, dilated), so teeth and the inside of the mouth keep their color. The target lip color is sampled from the reference and adapted to the live skin; a chosen color is used as given.
 12. Picture adjustments (`facefx/effects/picture.py`), after all face effects, also when no face is found: one cached 3-channel LUT for brightness (gamma), contrast and warmth; saturation by mixing with gray; skin detail inside the face interior mask, as unsharp masking (positive) or a guided filter (negative). Each costs nothing at 0.
 13. Sculpt (`facefx/effects/sculpt.py`). Depth shading that a 2D warp cannot give: an upper eyelid crease drawn along the lid and lifted most in the middle, shadow at the inner eye corner and under the brow, a light ridge down the nose with darker sides, and a hollow under each cheekbone with a faint highlight above. Each part is a soft line or ellipse through the live landmarks, drawn at half size into one layer per blur size (the shade value is the fill), blurred once per layer, masked off the eye openings and applied as a brightness gain. All four amounts at 0 cost nothing. The European defaults (crease 0.8, socket 0.7, bridge 0.7, cheeks 0.4) were picked by eye on Original.jpg and a webcam-like frame.
+
+14. Face swap (`facefx/effects/swap.py`, `facefx/learn.py`). Teacher and student. The teacher is inswapper_128 with the ArcFace identity of the reference photo: about 175 billion multiply-adds, 750 ms on the CPU, for stills and learning only. The student is a 1.3 M parameter U-Net at 128 px that maps this user's aligned face crop to the teacher's result, about 6 ms on 4 threads, run on every frame.
+   - Running the teacher on a worker thread and carrying its result with the mesh was tried and dropped: at about 2 results a second, lids, nose and shading were visibly out of place on every movement.
+   - The crop uses a least-squares similarity over the five ArcFace points. A robust fit (LMEDS) drops a different point from frame to frame and the crop jumps.
+   - Only the change (output minus crop) is added to the frame. Live fine detail always stays in the eyes, or they look blurred, is dropped on the lower nose and partly on the brows, where the features move and old edges would show as ghosts; `skin_detail` sets how much stays elsewhere. The network averages pores away, so `_retexture` swaps its faint skin texture for the live one (clipped to `_TEXTURE`, so edges do not return) and sharpens the rest. Without it the face looks out of focus next to the forehead and neck. The nose tip and nostrils come out of the student smeared, and sharpening only hardens the smear, so `live_nose` (0.85) keeps the real ones. The mouth opening is always live.
+   - Training pairs get the same shift, exposure, white balance and side light on input and target; noise and softness go on the input only. `photo_crops` adds poses made by warping the source photo; beyond about 17 degrees they distort.
+   - The ONNX file stores a hash of the reference photo. Another target photo needs a new `learn`.
+   - The teacher file is half precision for convolutions only. Full half precision overflows in the normalization layers on DirectML and gives a smeared face, while the same file looks right on the CPU, so check pictures from the device that made them.
+   - It runs first, on the plain camera picture. With it on, brows, marks, contour, sculpt and shape stay off by default: the swap already carries those changes.
 
 ## Strength
 

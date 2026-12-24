@@ -46,6 +46,11 @@ class Config:
     contour: EffectConfig = field(default_factory=lambda: EffectConfig(strength=0.8))
     lip_color: EffectConfig = field(default_factory=lambda: EffectConfig(strength=0.6))
     sculpt: EffectConfig = field(default_factory=lambda: EffectConfig(strength=1.0))
+    # Off here so looks saved before the swap existed load unchanged; config.toml turns it on.
+    swap: EffectConfig = field(default_factory=lambda: EffectConfig(enabled=False, strength=1.0))
+    skin_detail: float = 1.0  # own fine skin texture kept by the swap, 0 to 1
+    live_lips: float = 0.5  # 0 = swapped lips, 1 = own lips
+    live_nose: float = 0.85  # 0 = swapped nose tip (soft), 1 = own nose tip (sharp)
     crease: float = 0.8
     socket: float = 0.7
     bridge: float = 0.7
@@ -95,7 +100,8 @@ class Config:
         return find_file(self.reference)
 
 
-EFFECT_NAMES = ("eyes", "beard", "brows", "marks", "hair", "shape", "skin", "contour", "lip_color", "sculpt")
+EFFECT_NAMES = ("eyes", "beard", "brows", "marks", "hair", "shape", "skin", "contour", "lip_color", "sculpt",
+                "swap")
 COLOR_EFFECTS = ("eyes", "hair", "beard", "lip_color")  # effects with a `color` setting
 SHAPE_SLIDERS = ("eye_open", "eye_size", "eye_tilt", "upper_lid", "lower_lid", "inner_corner", "eye_spacing",
                  "brow_height", "brow_arch", "brow_inner", "brow_thickness",
@@ -104,6 +110,7 @@ SHAPE_SLIDERS = ("eye_open", "eye_size", "eye_tilt", "upper_lid", "lower_lid", "
                  "face_width", "cheekbones", "jaw_angle", "chin_width", "chin_length", "face_length",
                  "forehead", "temples")
 SCULPT_KEYS = ("crease", "socket", "bridge", "cheeks")  # in the [sculpt] section
+SWAP_KEYS = ("skin_detail", "live_lips", "live_nose")  # in the [swap] section
 
 
 def load_config(path: str | Path | None = None) -> Config:
@@ -129,6 +136,9 @@ def load_config(path: str | Path | None = None) -> Config:
     for name in SCULPT_KEYS:
         if name in data.get("sculpt", {}):
             setattr(cfg, name, float(data["sculpt"][name]))
+    for name in SWAP_KEYS:
+        if name in data.get("swap", {}):
+            setattr(cfg, name, float(data["swap"][name]))
     picture = data.get("picture", {})
     for key in PICTURE_KEYS:
         if key in picture:
@@ -163,6 +173,8 @@ def config_sections(cfg: Config) -> dict[str, dict[str, object]]:
     out["shape"]["soften"] = int(cfg.soften)
     for name in SCULPT_KEYS:
         out["sculpt"][name] = float(getattr(cfg, name))
+    for name in SWAP_KEYS:
+        out["swap"][name] = float(getattr(cfg, name))
     out["picture"] = {key: float(getattr(cfg.picture, key)) for key in PICTURE_KEYS}
     return out
 

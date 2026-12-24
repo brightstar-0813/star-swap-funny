@@ -125,3 +125,26 @@ def test_open_camera_keeps_best_when_none_reach_target(monkeypatch):
     _patch_vc(monkeypatch, {cv2.CAP_DSHOW: [(640, 480), (640, 360)]})
     cap = C.open_camera(0, 1280, 720, 30)
     assert cap.backend == cv2.CAP_DSHOW and cap.get(cv2.CAP_PROP_FRAME_WIDTH) == 640
+
+
+def test_compressed_video_survives_setting_the_frame_rate(monkeypatch):
+    import cv2
+
+    class ResetsFormat(FakeVC):
+        """Like a DirectShow webcam: a new size or frame rate goes back to YUY2."""
+
+        fourcc = cv2.VideoWriter_fourcc(*"YUY2")
+
+        def set(self, prop, value):
+            if prop == cv2.CAP_PROP_FOURCC:
+                self.fourcc = value
+            elif prop != cv2.CAP_PROP_BUFFERSIZE:
+                self.fourcc = cv2.VideoWriter_fourcc(*"YUY2")
+            return super().set(prop, value)
+
+        def get(self, prop):
+            return self.fourcc if prop == cv2.CAP_PROP_FOURCC else super().get(prop)
+
+    monkeypatch.setattr(C.cv2, "VideoCapture", lambda *a: ResetsFormat({cv2.CAP_DSHOW: [(1280, 720)] * 2}, *a))
+    monkeypatch.setattr(C.sys, "platform", "win32")
+    assert C.video_format(C.open_camera(0, 1280, 720, 30)) == "MJPG"

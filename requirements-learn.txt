@@ -1,0 +1,4 @@
+# Only for `python -m facefx learn`. The CPU build of PyTorch is enough.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch>=2.6
+onnx>=1.17

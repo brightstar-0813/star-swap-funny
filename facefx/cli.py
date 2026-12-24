@@ -11,7 +11,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from facefx.camera import first_live_frame, list_cameras, open_camera, pick_camera
+from facefx.camera import first_live_frame, list_cameras, open_camera, pick_camera, video_format
 from facefx.config import EFFECT_NAMES, load_config
 from facefx.paths import FROZEN, OUTPUTS_DIR
 from facefx.imaging import imread, imwrite
@@ -24,10 +24,10 @@ To use the effect in Zoom, Meet, Teams or Discord:
   3. Run this command again and pick "OBS Virtual Camera" in your call app.
 Continuing with the preview window only."""
 
-KEYS_HELP_LINES = ("keys: 1 eyes  2 beard  3 brows  4 marks  5 hair  6 shape  7 skin  8 contour  9 lips  0 sculpt",
+KEYS_HELP_LINES = ("keys: 1 eyes  2 beard  3 brows  4 marks  5 hair  6 shape  7 skin  8 contour  9 lips  0 sculpt  w swap",
                    "space before/after  [ ] strength  p panel  c next camera  s snapshot  q quit")
 KEYS_HELP = "  ".join(KEYS_HELP_LINES)
-KEY_EFFECTS = {ord(key): name for key, name in zip("1234567890", EFFECT_NAMES)}
+KEY_EFFECTS = {ord(key): name for key, name in zip("1234567890w", EFFECT_NAMES)}
 
 
 def _build_pipeline(args, mode: str):
@@ -191,7 +191,8 @@ def cmd_live(args) -> int:
             print(f"The video source {args.source!r} {problem}.")
             return 1
     h, w = frame.shape[:2]
-    print(f"Capturing {w}x{h}")
+    codec = "" if is_file else video_format(cap)
+    print(f"Capturing {w}x{h}" + (f", {codec}" if codec else ""))
     if not is_file and (w < args.width or h < args.height):
         print(f"  This camera gives at most {w}x{h} (asked for {args.width}x{args.height}), so the picture\n"
               "  is soft. Good light on your face from the front helps the most.")
@@ -338,6 +339,34 @@ def cmd_cameras(args) -> int:
     return 0
 
 
+def cmd_learn(args) -> int:
+    from facefx.learn import learn, record
+
+    cfg = load_config(args.config)
+    clips = [Path(c) for c in args.clip]
+    missing = [c for c in clips if not c.exists()]
+    if missing:
+        print(f"Cannot find {missing[0]}")
+        return 1
+    if not clips and not args.photo_only:
+        found = _find_camera(args, args.source or cfg.camera)
+        if found is None:
+            print("No usable webcam found.")
+            return 1
+        cap, _, device = found
+        print(f"Recording from {device.name}. Follow the text in the window, about 70 seconds. The clip stays on this PC.")
+        clip = OUTPUTS_DIR / "learn.avi"
+        try:
+            finished = record(cap, clip)
+        finally:
+            cap.release()
+        if not finished:
+            print("Stopped; nothing was learned.")
+            return 1
+        clips = [clip]
+    return learn(cfg, clips, args.pictures, args.minutes)
+
+
 def cmd_bench(args) -> int:
     cap, _ = open_source(args.source, args.width, args.height, 30)
     if not cap.isOpened():
@@ -394,6 +423,17 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("reference", help="save a debug view of what is taken from the reference photo")
     p.add_argument("-o", "--output", default=str(OUTPUTS_DIR / "reference_debug.jpg"))
     p.set_defaults(func=cmd_reference)
+
+    p = sub.add_parser("learn", help="teach the live face swap your face (once, about 25 minutes)")
+    p.add_argument("--clip", action="append", default=[], help="video of you to learn from instead of the webcam")
+    p.add_argument("--photo-only", action="store_true", help="learn from the source photo alone")
+    p.add_argument("--source", default="", help="webcam number or part of its name")
+    p.add_argument("--pictures", type=int, default=500, help="how many pictures the full model swaps")
+    p.add_argument("--minutes", type=float, default=15.0, help="training time")
+    p.add_argument("--width", type=int, default=1280)
+    p.add_argument("--height", type=int, default=720)
+    p.add_argument("--fps", type=int, default=30)
+    p.set_defaults(func=cmd_learn)
 
     for name, func, helptext in (("live", cmd_live, "run on the webcam"),
                                  ("bench", cmd_bench, "measure per-frame cost")):

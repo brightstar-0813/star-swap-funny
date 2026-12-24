@@ -16,7 +16,7 @@ import numpy as np
 # Lower-case name fragments of virtual camera drivers.
 VIRTUAL_NAME_PARTS = (
     "obs virtual", "obs-camera", "unity video capture", "virtual cam", "virtual camera",
-    "snap camera", "manycam", "xsplit", "splitcam", "vcam",
+    "snap camera", "manycam", "xsplit", "splitcam", "vcam", "youcam", "nvidia broadcast",
 )
 
 
@@ -57,8 +57,19 @@ def _configure(cap: cv2.VideoCapture, width: int, height: int, fps: int, fourcc_
     if not fourcc_first:
         cap.set(cv2.CAP_PROP_FOURCC, mjpg)
     cap.set(cv2.CAP_PROP_FPS, fps)
+    # On DirectShow, setting the frame rate can quietly go back to uncompressed
+    # video, which USB 2.0 carries at only about 10 fps in 720p. Ask again, last.
+    if int(cap.get(cv2.CAP_PROP_FOURCC)) != mjpg:
+        cap.set(cv2.CAP_PROP_FOURCC, mjpg)
     cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     return int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+
+
+def video_format(cap: cv2.VideoCapture) -> str:
+    """The camera's pixel format, such as "MJPG" or "YUY2"; empty when the driver does not say."""
+    code = int(cap.get(cv2.CAP_PROP_FOURCC))
+    text = "".join(chr((code >> 8 * i) & 0xFF) for i in range(4)) if code > 0 else ""
+    return text if text.isalnum() and text.isascii() else ""
 
 
 def open_camera(index: int, width: int, height: int, fps: int) -> cv2.VideoCapture:

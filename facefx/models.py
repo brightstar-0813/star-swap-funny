@@ -26,13 +26,29 @@ MODEL_URLS = {
 FACE_LANDMARKER = "face_landmarker.task"
 HAIR_SEGMENTER = "hair_segmenter.tflite"
 
+# Face swap models, prepared by scripts/get_swap_models.py. They are large and
+# licensed for non-commercial research only, so they are never fetched silently.
+SWAP_MODEL = "inswapper_128_mixed.onnx"
+SWAP_EMAP = "inswapper_emap.npy"
+FACE_EMBEDDER = "w600k_r50.onnx"
+SWAP_STUDENT = "swap_student.onnx"  # made by `python -m facefx learn`
+SWAP_FILES = (SWAP_MODEL, SWAP_EMAP, FACE_EMBEDDER)
 
-def model_path(name: str) -> str:
-    """Return the local path of a model, downloading it if it is missing."""
+
+def find_model(name: str) -> Path | None:
+    """Local path of a model, or None. Never downloads."""
     for folder in (BUNDLED_MODELS_DIR, MODELS_DIR):
         path = folder / name
         if path.exists() and path.stat().st_size > 0:
-            return str(path)
+            return path
+    return None
+
+
+def model_path(name: str) -> str:
+    """Return the local path of a model, downloading it if it is missing."""
+    found = find_model(name)
+    if found is not None:
+        return str(found)
     path = MODELS_DIR / name
     if name not in MODEL_URLS:
         raise KeyError(f"unknown model {name!r}")

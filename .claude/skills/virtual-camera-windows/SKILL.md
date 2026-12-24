@@ -29,7 +29,7 @@ OBS is the usual choice. After installing it, open OBS once, click Start Virtual
 - Treat a camera that returns only near-black frames for about a second as unusable and try the next one.
 
 - Open integer sources with `cv2.CAP_DSHOW`. The default MSMF backend can take several seconds to open on Windows.
-- Request MJPG at 1280x720 and 30 fps. Many USB webcams only reach 30 fps at 720p in MJPG.
+- Request MJPG at 1280x720 and 30 fps. Many USB webcams only reach 30 fps at 720p in MJPG. Set the format last: on DirectShow, setting the frame rate afterwards silently returns to YUY2 (measured on a USB 2.0 camera: 9.8 fps instead of 23.7) while the driver still reports 30 fps.
 - Set `CAP_PROP_BUFFERSIZE` to 1 so the loop processes the newest frame and latency stays low.
 - A string source is a video file. Use it for testing without a webcam.
 

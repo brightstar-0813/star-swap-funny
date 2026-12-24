@@ -13,6 +13,13 @@ source = "Original.jpg"
 # name ("logitech"). Run "FaceFX.exe cameras" to see the list.
 camera = ""
 
+[swap]              # neural face swap toward the reference photo (key w)
+enabled = false
+strength = 1.0      # 0 to 1.2
+skin_detail = 0.7   # how much of your own fine skin texture stays, 0 to 1
+live_lips = 0.4     # 0 = swapped lips, 1 = your own lips
+live_nose = 0.85    # 0 = swapped nose tip (soft), 1 = your own nose tip (sharp)
+
 [eyes]
 enabled = true
 strength = 1.0

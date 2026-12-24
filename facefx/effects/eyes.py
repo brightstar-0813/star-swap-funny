@@ -154,6 +154,10 @@ class IrisRecolor:
             return self.profile
         target_mean = adapt_color(self.profile.mean, self.ref_skin, live_skin)
         delta = target_mean - self.profile.mean
+        # Under cool light the shift would carry a hazel or green iris past gray
+        # into blue. Keep at least half of its own yellow.
+        own_yellow = max(float(self.profile.mean[2]), 0.0)
+        delta[2] = max(float(delta[2]), -0.5 * own_yellow)
         l_scale = target_mean[0] / max(self.profile.mean[0], 1e-3)
         return self.profile.shifted(delta, l_scale)
 

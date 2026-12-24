@@ -18,7 +18,9 @@ the top). Leave it open while you are in the call; closing it, or pressing q,
 stops the filter.
 
 A second window, "FaceFX controls", opens next to it. Its sliders change the
-look while you watch. They are on five tabs:
+look while you watch. They are on six tabs:
+   Face swap          swap on/off and strength, how much of your own skin
+                      texture and lips stays
    Colors and skin    eye, hair and beard color, eyebrow fullness, skin tone,
                       shading of the target, moles, lip color
    Eyes and brows     eye opening, size, tilt, upper and lower lid, inner
@@ -42,8 +44,10 @@ back to the last saved settings. "Shapes and depth to 0" resets the face
 shape and depth sliders.
 
 Looks: "Save as look..." stores everything under a name. Pick a saved look
-from the list to switch to it at once. Two come with FaceFX:
-   European      the start-up look: lower, straighter brows, a deeper upper
+from the list to switch to it at once. Three come with FaceFX:
+   Natural swap  the start-up look: the face swap, with eye, hair, beard and
+                 skin color on top. For non-commercial use only.
+   European      no swap: lower, straighter brows, a deeper upper
                  lid, a narrower nose, flatter cheekbones, a longer chin
    Target only   the target's colors, beard and shading, no shape changes
 Closing the panel does not stop FaceFX; press p in the preview to bring it
@@ -54,6 +58,7 @@ Keys (click the preview window first so it has focus):
    4  moles on/off      5  hair color on/off
    6  face shape on/off 7  skin tone on/off   8  eye and nose shading on/off
    9  lip color on/off  0  depth shading on/off
+   w  face swap on/off
    space  all effects off/on (before/after)
    [ and ]  weaker / stronger (all effects)
    p  show the control panel again
@@ -95,7 +100,7 @@ For lasting changes, edit config.toml (Notepad is fine) next to FaceFX.exe,
 then restart. Each effect has "enabled" and "strength":
    0    off
    1    the same amount of change as in target.png
-   1.5  half as much again (the beard default is 1.4)
+   1.5  half as much again 
    2    twice as much
    2.5  very strong
 

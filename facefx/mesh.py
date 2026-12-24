@@ -75,11 +75,16 @@ class MeshMapper:
             return None
 
         # Affine per triangle: [x, y, 1] @ M = [src_x, src_y].
-        a = np.concatenate([d, np.ones((len(tris), 3, 1))], axis=2)
-        det = np.linalg.det(a)
+        # Solved in closed form from two edges, several times faster than a batched solve.
+        e1, e2 = d[:, 1] - d[:, 0], d[:, 2] - d[:, 0]
+        f1, f2 = s[:, 1] - s[:, 0], s[:, 2] - s[:, 0]
+        det = e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]
         good = np.abs(det) > 1e-6
-        a[~good] = np.eye(3)
-        m = np.linalg.solve(a, s)  # (T, 3, 2)
+        inv = (1.0 / np.where(good, det, 1.0))[:, None]
+        m = np.empty((len(tris), 3, 2))
+        m[:, 0] = (e2[:, 1:] * f1 - e1[:, 1:] * f2) * inv
+        m[:, 1] = (e1[:, :1] * f2 - e2[:, :1] * f1) * inv
+        m[:, 2] = s[:, 0] - d[:, 0, :1] * m[:, 0] - d[:, 0, 1:] * m[:, 1]
 
         # Paint far triangles first so the nearer ones win where the mesh folds.
         z = dst_landmarks[tris, 2].mean(axis=1) if dst_landmarks.shape[1] > 2 else np.zeros(len(tris))

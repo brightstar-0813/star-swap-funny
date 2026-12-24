@@ -52,6 +52,10 @@ SHAPE_ROWS = {
 SCULPT_ROWS = {"crease": "Eyelid crease", "socket": "Eye socket depth",
                "bridge": "Nose bridge", "cheeks": "Cheek hollows"}
 
+# Face swap sliders: (key, label), 0 to 1.
+SWAP_ROWS = [("skin_detail", "Own skin texture"), ("live_lips", "Own lips"),
+             ("live_nose", "Own nose")]
+
 # Picture sliders: (key, label). All run from -1 to 1, 0 leaves the picture alone.
 PICTURE_ROWS = [("brightness", "Brightness"), ("contrast", "Contrast"), ("warmth", "Warmth"),
                 ("saturation", "Color saturation"), ("skin_detail", "Skin: smooth / sharp")]
@@ -71,6 +75,8 @@ class ControlPanel:
         self._color: dict[str, tk.StringVar] = {}
         self._picture: dict[str, tk.DoubleVar] = {}
         self._sculpt: dict[str, tk.DoubleVar] = {}
+        self._swap: dict[str, tk.DoubleVar] = {}
+        self._swap_status = tk.StringVar()
         self._soften = tk.IntVar()
         self._look = tk.StringVar()
         self._master = tk.DoubleVar(value=pipeline.master)
@@ -95,6 +101,22 @@ class ControlPanel:
             left.grid(row=0, column=0, sticky="n", padx=(0, 8))
             right.grid(row=0, column=1, sticky="n")
             return left, right
+
+        left, right = tab("Face swap")
+        g = self._group(left, "Face swap")
+        self._effect_row(g, "swap", "Swap toward target", 0, 1.2)
+        for key, label in SWAP_ROWS:
+            row = self._next_row(g)
+            var = self._swap[key] = tk.DoubleVar()
+            ttk.Label(g, text=label).grid(row=row, column=0, sticky="w")
+            self._scale(g, row, var, 0.0, 1.0, 0.05, lambda _v, k=key: self._set_swap(k))
+        g = self._group(right, "Status")
+        ttk.Label(g, textvariable=self._swap_status, width=44, wraplength=300).grid(row=0, column=0, sticky="w")
+        ttk.Label(g, foreground="#555", wraplength=300, justify="left", text=(
+            "The swap changes the whole face: eyes, brows, nose, mouth and skin. "
+            "The other tabs work on top of it. Brows, moles, shading, shape and depth "
+            "were made for use without the swap, so keep them low or off with it."
+        )).grid(row=1, column=0, sticky="w", pady=(6, 0))
 
         left, right = tab("Colors and skin")
         g = self._group(left, "Eyes")
@@ -293,6 +315,18 @@ class ControlPanel:
         if abs(new - getattr(pic, key)) >= 0.026:
             setattr(pic, key, new)
 
+    def _set_swap(self, key: str) -> None:
+        swap = self.pipeline.swap
+        new = float(self._swap[key].get())
+        if abs(new - getattr(swap, key)) >= 0.026:
+            setattr(swap, key, new)
+
+    def _show_swap_status(self) -> None:
+        swap = self.pipeline.swap
+        text = swap.status if swap.enabled else "off"
+        if text != self._swap_status.get():
+            self._swap_status.set(text)
+
     def _set_master(self) -> None:
         new = float(self._master.get())
         if abs(new - self.pipeline.master) >= 0.026:
@@ -444,6 +478,8 @@ class ControlPanel:
         p.shape.sliders.soften = int(snap["shape"]["soften"])
         for key in self._sculpt:
             setattr(p.sculpt, key, snap["sculpt"][key])
+        for key in self._swap:
+            setattr(p.swap, key, snap["swap"][key])
         for key in self._picture:
             setattr(p.picture, key, snap["picture"][key])
         p.master = snap["_master"]
@@ -466,6 +502,9 @@ class ControlPanel:
         for key, var in self._sculpt.items():
             var.set(round(float(getattr(p.sculpt, key)), 2))
         self._soften.set(int(p.shape.sliders.soften))
+        for key, var in self._swap.items():
+            var.set(round(float(getattr(p.swap, key)), 2))
+        self._show_swap_status()
         for key, var in self._picture.items():
             var.set(round(float(getattr(p.picture, key)), 2))
         self._master.set(p.master)
@@ -478,6 +517,7 @@ class ControlPanel:
         if not self.alive:
             return
         try:
+            self._show_swap_status()
             self.root.update()
         except tk.TclError:  # the window was destroyed
             self.alive = False

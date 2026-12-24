@@ -4,4 +4,9 @@ mediapipe>=1.5
 numpy>=2.0
 pyvirtualcam>=0.15
 cv2-enumerate-cameras>=1.4
+# Face swap. Live video uses the CPU; `facefx learn` also uses the GPU through DirectML.
+onnxruntime-directml>=1.24
+# Only scripts/get_swap_models.py needs these two.
+onnx>=1.17
+onnxconverter-common>=1.16
 pytest>=9.0
