@@ -10,6 +10,7 @@ from facefx import regions as R
 from facefx.imaging import fill_poly_mask, from_lab, smoothstep, split_strength, to_lab, weighted_stats
 from facefx.skin import adapt_color
 
+MAX_WARMING = np.array([2.0, 4.0], np.float32)  # most a, b that warm light may add to the iris
 EYES = (
     (R.RIGHT_EYE, R.RIGHT_IRIS_CENTER, R.RIGHT_IRIS_RING),
     (R.LEFT_EYE, R.LEFT_IRIS_CENTER, R.LEFT_IRIS_RING),
@@ -39,14 +40,23 @@ class _EyeGeometry:
         self.eye = fill_poly_mask((ch, cw), [poly], offset=(self.x0, self.y0))
         # A small iris blurs into the white of the eye at its edge; keep inside it.
         edge0, edge1 = (0.9, 1.05) if radius >= 7 else (0.72, 0.9)
+        if radius < 12:
+            edge0 -= 0.12  # softer edge: the camera blurs it too
         self.iris = 1.0 - smoothstep(edge0, edge1, self.d)
         # The outer band of the visible iris, 0 inside and 1 at the mask edge.
         self.rim = smoothstep(edge0 - 0.2, edge1 - 0.1, self.d)
-        self.up = self.dy / radius  # -1 at the top of the iris
-        # A webcam does not resolve the pupil of a small iris. Keeping the
-        # usual pupil zone dark there leaves a colored ring around a dark hole.
+        # Distance under the upper lid, in iris radii. The lid's shadow follows the
+        # lid itself: on a narrow eye the top of the iris circle is hidden behind it.
+        inside = self.eye > 0.5
+        top = np.where(inside.any(0), inside.argmax(0), 0).astype(np.float32)
+        self.under_lid = (yy - top[None, :]) / radius
+        # How far the eye is open at the iris, in iris diameters.
+        near = (np.abs(self.dx) < 0.5 * radius)
+        self.opening = float((self.eye * near).sum() / max(float(near[0].sum()), 1.0) / (2.0 * radius))
+        # A webcam does not resolve the pupil of a small iris: it is a soft dark
+        # middle there. A small sharp one looks like a dot drawn on a disc.
         self.small = radius < 12
-        self.outside_pupil = smoothstep(0.08, 0.3, self.d) if self.small else smoothstep(0.24, 0.40, self.d)
+        self.outside_pupil = smoothstep(0.12, 0.55, self.d) if self.small else smoothstep(0.24, 0.48, self.d)
 
     @property
     def slices(self):
@@ -138,8 +148,8 @@ class IrisRecolor:
     name = "eyes"
 
     def __init__(self, profile: IrisProfile, strength: float = 0.9, enabled: bool = True,
-                 max_lift: float = 12.0, ref_skin: np.ndarray | None = None, fibers: float = 0.12,
-                 rim: float = 0.35, lid_shadow: float = 0.4):
+                 max_lift: float = 16.0, ref_skin: np.ndarray | None = None, fibers: float = 0.12,
+                 rim: float = 0.45, lid_shadow: float = 0.5):
         self.profile = profile
         self.strength = strength
         self.enabled = enabled
@@ -158,6 +168,8 @@ class IrisRecolor:
         # lose a little of its yellow and none of its red.
         own_yellow = max(float(self.profile.mean[2]), 0.0)
         delta[2] = max(float(delta[2]), -0.15 * own_yellow)
+        # Warm light would turn it amber.
+        delta[1:] = np.minimum(delta[1:], MAX_WARMING)
         if self.profile.mean[1] > 0:
             delta[1] = max(float(delta[1]), 0.0)
         l_scale = target_mean[0] / max(self.profile.mean[0], 1e-3)
@@ -182,6 +194,10 @@ class IrisRecolor:
             iris_like = 1.0 - smoothstep(stats[0][0] + 12.0, stats[0][0] + 28.0, L)
             stats = weighted_stats(lab, region * g.outside_pupil * iris_like) or stats
             (lm, am, bm), (ls, _, _) = stats
+            # A nearly closed eye shows only lashes and shadow.
+            open_enough = float(smoothstep(0.22, 0.45, np.float32(g.opening)))
+            if open_enough <= 0.0:
+                continue
             # On a far sideways look the tracker can leave the iris on the white of
             # the eye. That is as light as the skin; painting it gives a gray disc.
             on_iris = 1.0
@@ -217,7 +233,7 @@ class IrisRecolor:
             # A real iris has a dark rim (the limbal ring) where it meets the white.
             new_l *= 1.0 - self.rim * g.rim
             # The upper lid and lashes shade the top of the iris.
-            new_l *= 1.0 - self.lid_shadow * (1.0 - smoothstep(-0.9, -0.15, g.up))
+            new_l *= 1.0 - self.lid_shadow * (1.0 - smoothstep(0.0, 0.7, g.under_lid))
             if self.fibers > 0:
                 # Dark irises have almost no texture of their own to lift, so add
                 # faint radial streaks. The angle is taken relative to the eye
@@ -229,13 +245,15 @@ class IrisRecolor:
                 idx = ((theta / (2 * np.pi)) % 1.0 * len(table)).astype(np.int32) % len(table)
                 fade = smoothstep(0.3, 0.45, g.d) * (1.0 - smoothstep(0.85, 1.0, g.d))
                 new_l = new_l * (1.0 + self.fibers * table[idx] * fade)
-            new_a = ta + 0.35 * (a - am)
-            new_b = tb + 0.35 * (b - bm)
+            # Shaded parts of the iris are less colorful as well as darker.
+            depth = np.clip(new_l / max(float(np.mean(lm + lift)), 1.0), 0.25, 1.0)
+            new_a = ta * depth + 0.35 * (a - am)
+            new_b = tb * depth + 0.35 * (b - bm)
             recolored = from_lab(np.dstack([new_l, new_a, new_b]).astype(np.float32))
 
             # The rim stays mostly the live color, darkened: recoloring its
             # half-sclera pixels green gives a pale band around the iris.
-            alpha = region * iris_like * (0.25 + 0.75 * g.outside_pupil) * (1.0 - 0.4 * g.rim) * blend * on_iris
+            alpha = region * iris_like * (0.25 + 0.75 * g.outside_pupil) * (1.0 - 0.4 * g.rim) * blend * on_iris * open_enough
             alpha = alpha[..., None]
             out = crop.astype(np.float32) * (1.0 - alpha) + recolored * alpha
             frame[g.slices] = np.clip(out, 0, 255).astype(np.uint8)

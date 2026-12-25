@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from facefx.effects.detail import BrowEffect, DetailTexture, brow_layers
-from facefx.effects.eyes import EYES, IrisProfile, IrisRecolor
+from facefx.effects.eyes import EYES, IrisProfile, IrisRecolor, _EyeGeometry
 from facefx.imaging import from_lab, to_lab
 from facefx.mesh import WarpMaps
 from facefx.effects.swap import FaceSwap
@@ -104,3 +104,48 @@ def test_swap_does_not_turn_the_eye_whites_blue(face):
         assert np.ptp(out[y, x].astype(int)) <= 4
     x, y = (0.6 * landmarks[1, :2] + 0.4 * landmarks[234, :2]).astype(int)  # the cheek still changes
     assert int(out[y, x, 0]) - int(out[y, x, 2]) > 25
+
+
+HAZEL = np.array([30.0, 2.0, 12.0], np.float32)
+
+
+def _small(face):
+    """The photo at webcam size, where an iris is about 10 px wide."""
+    src, landmarks = face
+    k = 720 / src.shape[0]
+    landmarks = landmarks.copy()
+    landmarks[:, :2] = (landmarks[:, :2] + 0.5) * k - 0.5
+    return cv2.resize(src, None, fx=k, fy=k, interpolation=cv2.INTER_AREA), landmarks
+
+
+def test_small_iris_is_shaded_not_a_flat_disc_with_a_dot(face):
+    src, landmarks = _small(face)
+    out = src.copy()
+    IrisRecolor(IrisProfile.flat(HAZEL), 1.0).apply(out, landmarks, None)
+    for eye_idx, c, ring in EYES:
+        g = _EyeGeometry(landmarks, eye_idx, c, ring, src.shape)
+        light = to_lab(out[g.slices])[..., 0]
+        zone = (g.eye > 0.9) & (g.d > 0.45) & (g.d < 0.75)
+        upper, lower = zone & (g.under_lid < 0.35), zone & (g.under_lid > 0.7)
+        assert lower.sum() > 5
+        if upper.sum() > 5:
+            assert light[lower].mean() > light[upper].mean() + 2  # the lid shades the top
+        middle = (g.d > 0.25) & (g.d < 0.35) & (g.eye > 0.9)  # just off center: still dark, no sharp dot
+        assert light[middle].mean() < light[lower].mean() - 1
+
+
+def test_a_closing_eye_gets_no_iris_color(face):
+    src, landmarks = _small(face)
+    closed = landmarks.copy()
+    for eye_idx, _, _ in EYES:
+        mid = closed[eye_idx, 1].mean()
+        closed[eye_idx, 1] = mid + 0.1 * (closed[eye_idx, 1] - mid)
+    out = src.copy()
+    IrisRecolor(IrisProfile.flat(HAZEL), 1.0).apply(out, closed, None)
+    assert np.array_equal(out, src)
+
+
+def test_warm_light_does_not_turn_the_iris_amber():
+    effect = IrisRecolor(IrisProfile.flat(HAZEL), 1.0, ref_skin=np.array([75.0, 14.0, 7.0], np.float32))
+    warm = effect._profile_for(np.array([50.0, 18.0, 24.0], np.float32)).mean
+    assert warm[2] <= HAZEL[2] + 4.01 and warm[1] <= HAZEL[1] + 2.01
