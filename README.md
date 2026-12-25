@@ -13,7 +13,7 @@ Each frame, MediaPipe finds 478 face points, including the irises. The effects t
 | Effect | Key | What it does |
 | --- | --- | --- |
 | swap | w | Neural face swap toward the target photo. See below |
-| eyes | 1 | Recolors the iris with the target's color, ring by ring, keeping the pupil and catchlights |
+| eyes | 1 | Recolors the iris with the target's color, ring by ring, keeping the pupil and catchlights. On a webcam-sized eye it is only a soft tint. Off gives your own eyes, also with the swap on |
 | beard | 2 | Warps the stubble and mustache from the target photo onto your face along the face mesh |
 | brows | 3 | Single hairs, even density and the target's brown on the eyebrows |
 | marks | 4 | Moles and freckles from the target |

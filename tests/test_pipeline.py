@@ -65,10 +65,20 @@ def test_skin_gets_lighter(run):
     assert _box_mean_l(out, cheek, 10) > _box_mean_l(src, cheek, 10) + 3
 
 
-def test_lips_are_left_alone(run):
-    src, out, lm, _ = run
+def test_beard_stays_off_the_lips(run):
+    # Lip color and skin tone may move the lips toward the reference's, but not past them.
+    src, out, lm, pipeline = run
     lip = 0.5 * (lm[14, :2] + lm[17, :2])  # middle of the lower lip
-    assert abs(_box_mean_l(out, lip, 3) - _box_mean_l(src, lip, 3)) < 2
+    beard = pipeline.effects["beard"]
+    beard.enabled = False
+    try:
+        no_beard = pipeline.process(src)
+    finally:
+        beard.enabled = True
+    after = _box_mean_l(out, lip, 3)
+    assert abs(after - _box_mean_l(no_beard, lip, 3)) < 0.5
+    before, target = _box_mean_l(src, lip, 3), pipeline.lip_color.target_lab[0]
+    assert min(before, target) - 2 < after < max(before, target) + 2
 
 
 def test_hair_turns_lighter_and_warmer(run):

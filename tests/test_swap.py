@@ -279,3 +279,20 @@ def test_hazel_eyes_do_not_turn_green_in_cool_light():
     eyes = IrisRecolor(hazel, ref_skin=np.array([63.7, 16.2, 17.6], np.float32))
     mean = eyes._profile_for(np.array([47.0, 11.5, 1.5], np.float32)).mean
     assert mean[1] >= 2.2 and mean[2] > 4
+
+
+def test_eyes_off_keeps_the_live_eyes_under_the_swap(face):
+    src, lm = face[:2]
+    swap = _swap(face)
+    changed = src.copy()
+    swap.apply(changed, lm)
+    swap.own_eyes = True
+    own = src.copy()
+    swap.apply(own, lm)
+    for eye in (R.RIGHT_EYE, R.LEFT_EYE):
+        x, y = lm[eye, :2].mean(0).astype(int)
+        spot = np.s_[y - 2:y + 3, x - 2:x + 3]
+        assert np.abs(changed[spot].astype(int) - src[spot]).mean() > 3
+        assert np.abs(own[spot].astype(int) - src[spot]).mean() < 1.5
+    x, y = lm[50, :2].astype(int)  # the cheek is still swapped
+    assert np.abs(own[y - 2:y + 3, x - 2:x + 3].astype(int) - src[y - 2:y + 3, x - 2:x + 3]).mean() > 3

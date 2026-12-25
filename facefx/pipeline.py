@@ -239,6 +239,7 @@ class FacePipeline:
         # only need the camera picture, get done. It must see that plain picture.
         swapping = None
         if landmarks is not None and self.swap.enabled:
+            self.swap.own_eyes = not self.eyes.enabled  # "eyes off" means the user's real eyes
             swapping = self._scaled(self.swap, lambda: self.swap.start(out, landmarks))
         # Skin color and the hair mask come from the unedited frame.
         live_skin = self.skin.update(out, landmarks) if landmarks is not None else self.skin.value

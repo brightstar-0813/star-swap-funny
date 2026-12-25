@@ -165,7 +165,7 @@ class HairRecolor:
             return
         # Highlights take more of the color than shadows, as in real brown hair.
         soft = cv2.GaussianBlur(luma, (0, 0), 1.0)
-        shade = np.clip((soft + 10.0) / (hair_y + 10.0), 0.5, 1.8)
+        shade = np.clip((soft + 10.0) / (hair_y + 10.0), 0.5, 1.3)
         # Mixed pixels at the outline are light too, but not because they shine.
         amount = share * (1.0 + (shade - 1.0) * share * share)
         layer = cv2.merge([amount * float(t) for t in tint])

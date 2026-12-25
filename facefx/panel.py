@@ -122,7 +122,9 @@ class ControlPanel:
 
         left, right = tab("Colors and skin")
         g = self._group(left, "Eyes")
-        self._effect_row(g, "eyes", "Color change", 0, 2.5)
+        self._effect_row(g, "eyes", "Eye and pupil effect", 0, 2.5)
+        ttk.Label(g, text="Untick for your own eyes (key 1).", foreground="#555").grid(
+            row=self._next_row(g), column=0, columnspan=3, sticky="w")
         self._color_row(g, "eyes", EYE_COLORS)
         g = self._group(left, "Hair and eyebrows")
         self._effect_row(g, "hair", "Hair color change", 0, 2.5)

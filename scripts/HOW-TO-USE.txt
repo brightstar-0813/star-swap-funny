@@ -59,6 +59,7 @@ Keys (click the preview window first so it has focus):
    6  face shape on/off 7  skin tone on/off   8  eye and nose shading on/off
    9  lip color on/off  0  depth shading on/off
    w  face swap on/off
+   With eyes off you see your own eyes, also while the face swap is on.
    space  all effects off/on (before/after)
    [ and ]  weaker / stronger (all effects)
    p  show the control panel again

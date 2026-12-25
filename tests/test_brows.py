@@ -118,20 +118,22 @@ def _small(face):
     return cv2.resize(src, None, fx=k, fy=k, interpolation=cv2.INTER_AREA), landmarks
 
 
-def test_small_iris_is_shaded_not_a_flat_disc_with_a_dot(face):
+def test_small_iris_is_tinted_without_a_ring_around_a_dot(face):
+    # A light ring around a dark middle looks like a doll's eye. The live light
+    # and dark must stay: the middle may not fall behind the iris around it.
     src, landmarks = _small(face)
     out = src.copy()
     IrisRecolor(IrisProfile.flat(HAZEL), 1.0).apply(out, landmarks, None)
     for eye_idx, c, ring in EYES:
         g = _EyeGeometry(landmarks, eye_idx, c, ring, src.shape)
-        light = to_lab(out[g.slices])[..., 0]
-        zone = (g.eye > 0.9) & (g.d > 0.45) & (g.d < 0.75)
-        upper, lower = zone & (g.under_lid < 0.35), zone & (g.under_lid > 0.7)
-        assert lower.sum() > 5
-        if upper.sum() > 5:
-            assert light[lower].mean() > light[upper].mean() + 2  # the lid shades the top
-        middle = (g.d > 0.25) & (g.d < 0.35) & (g.eye > 0.9)  # just off center: still dark, no sharp dot
-        assert light[middle].mean() < light[lower].mean() - 1
+        assert g.detail == 0
+        before, after = to_lab(src[g.slices]), to_lab(out[g.slices])
+        lift = after[..., 0] - before[..., 0]
+        level = (np.abs(g.dy) < 0.3 * np.abs(g.dx).max()) & (g.eye > 0.9)
+        middle, around = level & (g.d < 0.25), level & (g.d > 0.45) & (g.d < 0.65)
+        assert abs(lift[around].mean() - lift[middle].mean()) < 2.5
+        zone = (g.eye > 0.9) & (g.d < 0.6)
+        assert after[zone][:, 2].mean() > before[zone][:, 2].mean()  # still more hazel
 
 
 def test_a_closing_eye_gets_no_iris_color(face):

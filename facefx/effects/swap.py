@@ -149,6 +149,7 @@ class FaceSwap:
         self.strength = strength
         self.skin_detail = skin_detail  # how much of your own fine skin texture stays, 0 to 1
         self.live_lips = live_lips  # 0 = swapped lips, 1 = your own lips
+        self.own_eyes = False  # leave the eye openings as the camera sees them
         self.live_nose = live_nose  # the same for the nose tip and nostrils
         self.status = "off"
         self._reference = (reference_bgr, reference_landmarks)
@@ -213,6 +214,8 @@ class FaceSwap:
         nose = pts[[R.NOSE_BASE_RIGHT, R.SUBNASALE, R.NOSE_BASE_LEFT, 195]]
         moved = cv2.GaussianBlur(cv2.dilate(fill(nose, on=fill(pts[R.RIGHT_BROW], pts[R.LEFT_BROW], value=0.45)), _DISC7), (0, 0), 1.6)
         eyes = cv2.GaussianBlur(cv2.dilate(fill(pts[R.RIGHT_EYE], pts[R.LEFT_EYE]), _DISC3), (0, 0), 1.0)
+        if self.own_eyes:
+            area *= 1.0 - eyes
         keep = min(max(self.skin_detail, 0.0), 1.0) * (1.0 - moved)
         mouth = cv2.GaussianBlur(cv2.dilate(fill(pts[R.LIPS_OUTER]), _DISC3), (0, 0), 1.0)
         skin = keep * (1.0 - eyes) * (1.0 - mouth)
