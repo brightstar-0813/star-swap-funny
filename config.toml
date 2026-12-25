@@ -94,6 +94,7 @@ soften = 4          # how far the skin around a moved feature follows it (0 to 8
 [skin]              # skin tone of target.png, face and neck (key 7)
 enabled = true
 strength = 0.4
+color = ""          # e.g. "#e6c7b4" fair, "#d9b699" light beige, "#cbad88" light olive
 
 [contour]           # eyelid crease, eye-socket and nose shading of target.png (key 8)
 enabled = false

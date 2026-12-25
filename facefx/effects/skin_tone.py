@@ -15,7 +15,12 @@ import numpy as np
 from facefx import regions as R
 from facefx.imaging import apply_gain, from_lab, shrink, smoothstep, split_strength, to_lab
 
+NEAR_COLOR = 7.0  # a, b distance that still counts as the skin's color
 MAX_SHIFT = np.array([15.0, 10.0, 12.0], np.float32)  # largest L, a, b change
+# A chosen color can be far from the live skin. Its lift is limited to this share of
+# the live lightness: more looks chalky, and in a dim room the face would glow.
+CHOSEN_LIFT = 0.36
+CHOSEN_TINT = 0.7  # share of the way to a chosen color's hue; the rest stays the room's light
 
 
 def skin_weight(lab: np.ndarray, skin: np.ndarray) -> np.ndarray:
@@ -41,7 +46,11 @@ def skin_hue_weight(lab: np.ndarray, skin: np.ndarray) -> np.ndarray:
     # Gaussian in the hue angle difference, from its cosine (1 - cos(d) is
     # about d^2 / 2), which avoids per-pixel trigonometry.
     cos = (a * float(skin[1]) + b * float(skin[2])) / (chroma * max(skin_chroma, 1e-3) + 1e-3)
-    w = np.exp((cos - 1.0) / (0.26 ** 2)) * smoothstep(0.35 * skin_sat, 0.6 * skin_sat, sat)
+    w = np.exp((cos - 1.0) / (0.26 ** 2))
+    # In cool light skin has little color, so a small difference is a large angle.
+    # Ears and neck would drop out there; also accept colors that are simply close.
+    near = np.exp(-0.5 * ((a - float(skin[1])) ** 2 + (b - float(skin[2])) ** 2) / NEAR_COLOR ** 2)
+    w = np.maximum(w, near) * smoothstep(0.35 * skin_sat, 0.6 * skin_sat, sat)
     return w.astype(np.float32)
 
 
@@ -83,6 +92,36 @@ def _face_interior(landmarks: np.ndarray, x0: int, y0: int, shape, fw: float) ->
     return cv2.GaussianBlur(m, (kb, kb), 0).astype(np.float32) / 255.0
 
 
+def _forehead(landmarks: np.ndarray, shape, fw: float, lit: np.ndarray) -> np.ndarray:
+    """The forehead from the brows up past the end of the face mesh, feathered.
+
+    The mesh stops below the hairline; ending the new tone there draws a line.
+    `lit` is 0 on hair. Going up, the area ends at the first hair, so the wall
+    behind the head, which can be close to skin in color, stays as it is.
+    """
+    up = landmarks[R.FOREHEAD_TOP, :2] - landmarks[R.CHIN, :2]
+    up = up / max(float(np.hypot(*up)), 1e-3)
+    oval = landmarks[R.FACE_OVAL, :2]
+    mid = 0.5 * (landmarks[R.FACE_LEFT_EDGE, :2] + landmarks[R.FACE_RIGHT_EDGE, :2])
+    top = oval[(oval - mid) @ up > 0.1 * fw]
+    m = np.zeros(shape, np.uint8)
+    if len(top) >= 3:
+        hull = cv2.convexHull(np.vstack([top, top + 0.4 * fw * up]).astype(np.float32))
+        cv2.fillPoly(m, [np.round(hull).astype(np.int32)], 255)
+    k = int(0.06 * fw) | 1
+    area = cv2.GaussianBlur(m, (k, k), 0).astype(np.float32) / 255.0
+    rows = np.flatnonzero(area.max(axis=1) > 0)
+    if len(rows) == 0:
+        return area
+    y0, y1 = int(rows[0]), int(rows[-1]) + 1
+    face = np.zeros(shape, np.uint8)  # brows are dark too, but do not end the forehead
+    cv2.fillPoly(face, [np.round(oval).astype(np.int32)], 1)
+    clear = np.where((face[y0:y1] > 0) | (m[y0:y1] == 0), np.float32(1.0), lit[y0:y1])
+    clear = np.minimum.accumulate(clear[::-1], axis=0)[::-1]
+    area[y0:y1] *= cv2.GaussianBlur(np.ascontiguousarray(clear), (0, 0), max(0.8, 0.008 * fw)) * lit[y0:y1]
+    return area
+
+
 class SkinTone:
     name = "skin"
 
@@ -90,12 +129,24 @@ class SkinTone:
         self.ref_skin = np.asarray(ref_skin, np.float32)
         self.strength = strength
         self.enabled = enabled
+        self.color_lab: np.ndarray | None = None  # a chosen skin color; None uses the reference's
+
+    def _shift(self, live_skin: np.ndarray) -> np.ndarray:
+        """LAB change for the live skin at the current strength."""
+        blend, boost = split_strength(self.strength)
+        if self.color_lab is None:
+            return np.clip((self.ref_skin - live_skin) * boost, -MAX_SHIFT, MAX_SHIFT) * blend
+        shift = (self.color_lab - live_skin) * boost
+        # Eases into the limit, so "fair" and "very fair" still differ in a dim room.
+        limit = CHOSEN_LIFT * max(float(live_skin[0]), 1.0)
+        shift[0] = limit * np.tanh(shift[0] / (1.5 * limit))
+        shift[1:] = np.clip(CHOSEN_TINT * shift[1:], -MAX_SHIFT[1:], MAX_SHIFT[1:])
+        return (shift * blend).astype(np.float32)
 
     def apply(self, frame: np.ndarray, landmarks: np.ndarray, live_skin: np.ndarray | None) -> None:
         if live_skin is None:
             return
-        blend, boost = split_strength(self.strength)
-        shift = np.clip((self.ref_skin - live_skin) * boost, -MAX_SHIFT, MAX_SHIFT) * blend
+        shift = self._shift(live_skin)
         if np.abs(shift).max() < 0.5:
             return
         fw = R.face_width(landmarks)
@@ -103,15 +154,15 @@ class SkinTone:
         h, w = frame.shape[:2]
         x0 = int(max(pts[:, 0].min() - 0.35 * fw, 0))
         x1 = int(min(pts[:, 0].max() + 0.35 * fw, w))
-        y0 = int(max(pts[:, 1].min() - 0.15 * fw, 0))
+        y0 = int(max(pts[:, 1].min() - 0.55 * fw, 0))
         y1 = h  # neck, chest and anything else below the face, so no line shows
         if x1 - x0 < 4 or y1 - y0 < 4:
             return
         crop = frame[y0:y1, x0:x1]
         # Which pixels are skin is worked out on a small copy, with the face
-        # about 150 px wide (never finer than half size); the color change
+        # 80 to 120 px wide (never finer than half size); the color change
         # itself is a per-channel gain, which keeps pores and shading intact.
-        f = max(2, int(fw // 150))
+        f = max(2, int(fw // 80))
         small = shrink(crop, f)
         sh, sw = small.shape[:2]
         lab = to_lab(small)
@@ -128,6 +179,8 @@ class SkinTone:
         # Under the jaw even deep shadow counts; only near-black has no usable hue.
         below = _below_jaw(half, (sh, sw), hfw) * smoothstep(3.0, 8.0, L)
         wgt = hue_w * np.maximum(below, lit)
+        # The forehead between the face mesh and the hair; `lit` leaves the hair out.
+        np.maximum(wgt, _forehead(half, (sh, sw), hfw, lit) * _loose_skin_weight(lab, live_skin), out=wgt)
         # Pixel noise in the weight shows up as blotches in the lightened skin.
         wgt = cv2.GaussianBlur(wgt, (0, 0), max(0.8, 0.006 * hfw))
         # The loose color test only matters inside the face outline, so it
@@ -139,6 +192,9 @@ class SkinTone:
             inside = _face_interior(half, fx0, fy0, (fy1 - fy0, fx1 - fx0), hfw)
             sub = wgt[fy0:fy1, fx0:fx1]
             np.maximum(sub, inside * _loose_skin_weight(lab[fy0:fy1, fx0:fx1], live_skin), out=sub)
+        if self.color_lab is not None and shift[0] > 0:
+            # Shine on the skin is near white already; the full lift would burn it out.
+            wgt *= 1.0 - 0.6 * smoothstep(float(live_skin[0]) + 6.0, float(live_skin[0]) + 32.0, L)
         # Fade toward the box edges so its outline never shows.
         yy = np.arange(sh, dtype=np.float32)[:, None]
         xx = np.arange(sw, dtype=np.float32)[None, :]

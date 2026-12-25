@@ -76,7 +76,7 @@ class FacePipeline:
         self.sculpt = Sculpt(cfg.sculpt.strength, cfg.sculpt.enabled, **{k: getattr(cfg, k) for k in SCULPT_KEYS})
         self.swap = FaceSwap(ref.image, ref.landmarks, cfg.swap.strength, cfg.swap.enabled,
                              live=mode == "video", **{k: getattr(cfg, k) for k in SWAP_KEYS})
-        for name in ("beard", "lip_color"):
+        for name in ("beard", "lip_color", "skin"):
             if getattr(cfg, name).color:
                 self.set_color(name, getattr(cfg, name).color)
 
@@ -102,7 +102,7 @@ class FacePipeline:
     def set_color(self, name: str, color: str) -> None:
         """Set an effect's color: "#RRGGBB", or "" for the reference's own color.
 
-        Works for the eyes, hair, beard and lip_color effects.
+        Works for the eyes, hair, beard, lip_color and skin effects.
 
         An explicit color is used as given. Colors sampled from the reference
         are adapted to the live skin tone each frame.
@@ -132,6 +132,9 @@ class FacePipeline:
             if isinstance(beard, BeardEffect):
                 beard.set_color(hex_to_lab(color) if color else None)
             self.cfg.beard.color = color
+        elif name == "skin" and self.skin_tone is not None:
+            self.skin_tone.color_lab = hex_to_lab(color) if color else None
+            self.cfg.skin.color = color
         elif name == "lip_color":
             if color:
                 self.lip_color.target_lab, self.lip_color.ref_skin = hex_to_lab(color), None

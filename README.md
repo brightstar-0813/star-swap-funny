@@ -79,7 +79,7 @@ A preview window shows what your friend sees, and a "FaceFX controls" window ope
 | Tab | Controls |
 | --- | --- |
 | Face swap | Swap on or off and its strength, how much of your own skin texture and lips stays |
-| Colors and skin | Eye, hair and beard color and strength, eyebrow hairs, skin tone, the target's shading, moles, lip color |
+| Colors and skin | Eye, hair and beard color and strength, eyebrow hairs, skin tone and skin color, the target's shading, moles, lip color |
 | Eyes and brows | Eye opening, size, tilt, upper and lower lid height, inner corner, spacing; brow height, arch, inner ends, thickness; eyelid crease and eye socket depth |
 | Nose and mouth | Nose width, bridge width, nostril width, tip width, length, tip lift, bridge shading; mouth width, lip fullness, upper and lower lip, corners, distance to the nose |
 | Face | Lower face width, jaw corners, chin width and length, cheekbones, temples, forehead height, face length, cheek hollows; all shape and depth changes on or off, and how far the skin around a change follows it |

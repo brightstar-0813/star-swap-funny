@@ -13,6 +13,7 @@ from facefx.effects.picture import PictureAdjust
 from facefx.imaging import imread, to_lab
 from facefx.pipeline import FacePipeline
 from facefx.shape import ShapeSliders, ShapeWarper
+from facefx.skin import sample_skin_lab
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -269,3 +270,61 @@ def test_starter_looks_load():
     assert european.brow_height < 0 and european.crease > 0
     assert plain.brow_height == 0 and plain.crease == 0
     assert plain.beard.strength == european.beard.strength
+
+
+def _skin_run(p, src, color, strength=0.8):
+    p.set_color("skin", color)
+    p.skin.value = None  # forget the light of the last picture
+    old, p.skin_tone.strength = p.skin_tone.strength, strength
+    try:
+        return _only(p, "skin", src)
+    finally:
+        p.set_color("skin", "")
+        p.skin_tone.strength = old
+
+
+def test_chosen_skin_colors_differ_and_stay_within_the_light(pipe):
+    p, src = pipe[0], pipe[1]
+    lm = p.tracker.detect(src)
+    before = sample_skin_lab(src, lm)
+    fair = sample_skin_lab(_skin_run(p, src, "#e6c7b4"), lm)
+    olive = sample_skin_lab(_skin_run(p, src, "#cbad88"), lm)
+    assert fair[0] > before[0] + 5
+    assert fair[0] < before[0] * 1.4  # no glowing face
+    assert fair[2] < olive[2] - 2  # olive is yellower
+    dim = cv2.convertScaleAbs(src, alpha=0.5)
+    low = sample_skin_lab(dim, lm)
+    lifted = sample_skin_lab(_skin_run(p, dim, "#e6c7b4"), lm)
+    assert low[0] < lifted[0] < low[0] * 1.45
+
+
+def test_chosen_skin_color_reaches_the_hairline_but_not_the_wall(pipe):
+    p, src = pipe[0], pipe[1]
+    # Cool light, in which a gray wall is close to skin in color.
+    cool = np.clip(src * np.array([1.35, 1.0, 0.85]), 0, 255).astype(np.uint8)
+    lm = p.tracker.detect(cool)
+    out = _skin_run(p, cool, "#e6c7b4")
+    hair = p.segmenter.hair_mask(cool)
+    top = int(np.flatnonzero((hair > 0.5).any(axis=1))[0])
+    change = np.abs(out.astype(int) - cool).max(axis=2)
+    x = lm[:468, 0]
+    wall = change[max(top - 60, 0):top - 8, int(x.min()):int(x.max())]
+    assert wall.size and wall.mean() < 1.0
+    x0, y0 = lm[10, :2].astype(int)
+    fw = np.ptp(x)
+    inside = change[y0 + int(.04 * fw):y0 + int(.08 * fw), x0 - 10:x0 + 10].mean()
+    above = change[y0 - int(.04 * fw):y0, x0 - 10:x0 + 10]
+    skin = hair[y0 - int(.04 * fw):y0, x0 - 10:x0 + 10] < 0.1
+    if skin.sum() > 20:
+        assert above[skin].mean() > 0.5 * inside
+
+
+def test_skin_color_is_saved_with_a_look(pipe, tmp_path):
+    p = pipe[0]
+    p.set_color("skin", "#d9b699")
+    try:
+        path = tmp_path / "look.toml"
+        save_config(p.current_config(), path)
+        assert load_config(path).skin.color == "#d9b699"
+    finally:
+        p.set_color("skin", "")

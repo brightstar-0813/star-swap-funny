@@ -27,6 +27,8 @@ BEARD_COLORS = [("Target", ""), ("Black", "#1a1716"), ("Dark brown", "#2a1d16"),
                 ("Light brown", "#76583c"), ("Blond", "#b8955f"), ("Ginger", "#9c6b3c"), ("Gray", "#8c8a86")]
 LIP_COLORS = [("Target", ""), ("Natural", "#b77a74"), ("Pink", "#c9747f"), ("Rose", "#b5626c"),
               ("Red", "#a3303b"), ("Berry", "#7d2c44"), ("Pale", "#c79a90")]
+SKIN_COLORS = [("Target", ""), ("Very fair", "#f0dbd0"), ("Fair", "#e6c7b4"), ("Light beige", "#d9b699"),
+               ("Light olive", "#cbad88"), ("Golden", "#cf9f72"), ("Tan", "#b58058")]
 
 # Shape sliders: (config name, label, low, high). Values are fractions, 0.1 = 10 percent.
 SHAPE_ROWS = {
@@ -131,6 +133,7 @@ class ControlPanel:
         self._color_row(g, "beard", BEARD_COLORS)
         g = self._group(right, "Skin")
         self._effect_row(g, "skin", "Skin tone", 0, 1.5)
+        self._color_row(g, "skin", SKIN_COLORS)
         self._effect_row(g, "contour", "Shading of target", 0, 2.0)
         self._effect_row(g, "marks", "Moles", 0, 2.0)
         g = self._group(right, "Lips")
@@ -355,6 +358,9 @@ class ControlPanel:
         if e is not None and e.strength <= 0:
             e.strength = 1.0
             self._strength[name].set(1.0)
+        if e is not None and name == "skin" and color and e.strength < 0.8:
+            e.strength = 0.8  # the default for the target's own tone is too faint to show a chosen one
+            self._strength[name].set(0.8)
         self._show_color(name)
 
     def _show_color(self, name: str) -> None:

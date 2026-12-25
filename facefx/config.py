@@ -102,7 +102,7 @@ class Config:
 
 EFFECT_NAMES = ("eyes", "beard", "brows", "marks", "hair", "shape", "skin", "contour", "lip_color", "sculpt",
                 "swap")
-COLOR_EFFECTS = ("eyes", "hair", "beard", "lip_color")  # effects with a `color` setting
+COLOR_EFFECTS = ("eyes", "hair", "beard", "lip_color", "skin")  # effects with a `color` setting
 SHAPE_SLIDERS = ("eye_open", "eye_size", "eye_tilt", "upper_lid", "lower_lid", "inner_corner", "eye_spacing",
                  "brow_height", "brow_arch", "brow_inner", "brow_thickness",
                  "nose_width", "nose_length", "bridge_width", "nostril_width", "tip_width", "tip_height",

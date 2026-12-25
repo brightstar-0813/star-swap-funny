@@ -21,7 +21,7 @@ A second window, "FaceFX controls", opens next to it. Its sliders change the
 look while you watch. They are on six tabs:
    Face swap          swap on/off and strength, how much of your own skin
                       texture and lips stays
-   Colors and skin    eye, hair and beard color, eyebrow hairs, skin tone,
+   Colors and skin    eye, hair and beard color, eyebrow hairs, skin color,
                       shading of the target, moles, lip color
    Eyes and brows     eye opening, size, tilt, upper and lower lid, inner
                       corner, spacing; brow height, arch, inner ends,
