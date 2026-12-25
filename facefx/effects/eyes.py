@@ -182,6 +182,13 @@ class IrisRecolor:
             iris_like = 1.0 - smoothstep(stats[0][0] + 12.0, stats[0][0] + 28.0, L)
             stats = weighted_stats(lab, region * g.outside_pupil * iris_like) or stats
             (lm, am, bm), (ls, _, _) = stats
+            # On a far sideways look the tracker can leave the iris on the white of
+            # the eye. That is as light as the skin; painting it gives a gray disc.
+            on_iris = 1.0
+            if live_skin is not None:
+                on_iris = 1.0 - float(smoothstep(0.55 * live_skin[0], 0.8 * live_skin[0], np.float32(lm)))
+                if on_iris <= 0.0:
+                    continue
 
             d = np.clip(g.d, prof.radii[0], prof.radii[-1])
             blend, boost = split_strength(self.strength)
@@ -228,7 +235,7 @@ class IrisRecolor:
 
             # The rim stays mostly the live color, darkened: recoloring its
             # half-sclera pixels green gives a pale band around the iris.
-            alpha = region * iris_like * (0.25 + 0.75 * g.outside_pupil) * (1.0 - 0.4 * g.rim) * blend
+            alpha = region * iris_like * (0.25 + 0.75 * g.outside_pupil) * (1.0 - 0.4 * g.rim) * blend * on_iris
             alpha = alpha[..., None]
             out = crop.astype(np.float32) * (1.0 - alpha) + recolored * alpha
             frame[g.slices] = np.clip(out, 0, 255).astype(np.uint8)

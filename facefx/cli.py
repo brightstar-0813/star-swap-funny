@@ -137,19 +137,28 @@ def _open_virtual_cam(width: int, height: int, fps: int):
         return None
 
 
+_hud_text: tuple[tuple, np.ndarray] | None = None  # the drawn text, redrawn only when it changes
+
+
 def _hud(frame: np.ndarray, pipeline, fps: float, camera: str) -> np.ndarray:
+    global _hud_text
     out = frame.copy()
     status = "BYPASS (all effects off)" if pipeline.bypass else "  ".join(
         f"{n}:{'on' if e.enabled else 'off'}" for n, e in pipeline.effects.items())
-    lines = [f"{fps:4.1f} fps  strength {pipeline.master:.1f}  {camera}", status, *KEYS_HELP_LINES]
+    lines = [f"{fps:3.0f} fps  strength {pipeline.master:.1f}  {camera}", status, *KEYS_HELP_LINES]
     scale = max(0.4, min(0.6, out.shape[1] / 1280 * 0.55))
     step = int(36 * scale) + 6
     # Dark translucent strip behind the text keeps it readable on any background.
     strip_h = step * len(lines) + 8
-    out[:strip_h] = (out[:strip_h].astype(np.float32) * 0.35).astype(np.uint8)
-    for i, text in enumerate(lines):
-        y = step + i * step
-        cv2.putText(out, text, (8, y), cv2.FONT_HERSHEY_SIMPLEX, scale, (255, 255, 255), 1, cv2.LINE_AA)
+    strip = out[:strip_h]
+    key = (tuple(lines), strip.shape)
+    if _hud_text is None or _hud_text[0] != key:
+        drawn = np.zeros_like(strip)
+        for i, text in enumerate(lines):
+            cv2.putText(drawn, text, (8, step + i * step), cv2.FONT_HERSHEY_SIMPLEX, scale, (255, 255, 255), 1,
+                        cv2.LINE_AA)
+        _hud_text = (key, drawn)
+    strip[:] = cv2.max(cv2.convertScaleAbs(strip, alpha=0.35), _hud_text[1])
     return out
 
 
@@ -216,21 +225,20 @@ def cmd_live(args) -> int:
     out_size = (w, h)  # the virtual camera keeps this size even after a camera switch
     cam_label = f"cam {device.index}: {device.name}" if device else str(args.source)
 
+    from facefx.feed import FrameFeed
+
+    def start_feed(first: np.ndarray) -> FrameFeed:
+        return FrameFeed(cap, pipeline.tracker, out_size, first=first, keep_all=is_file, loop=is_file and args.loop)
+
+    feed = start_feed(frame)
     fps, last = 0.0, time.perf_counter()
     snaps = OUTPUTS_DIR
     try:
         while True:
-            if frame is None:
-                ok, frame = cap.read()
-                if not ok:
-                    if is_file and args.loop:
-                        cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-                        continue
-                    break
-            if (frame.shape[1], frame.shape[0]) != out_size:
-                frame = cv2.resize(frame, out_size, interpolation=cv2.INTER_AREA)
-            out = pipeline.process(frame)
-            frame = None
+            item = feed.next()
+            if item is None:
+                break
+            out = pipeline.edit(*item)
             if cam is not None:
                 cam.send(out)
                 if is_file:
@@ -263,6 +271,7 @@ def cmd_live(args) -> int:
                     pipeline.master = min(1.5, round(pipeline.master + 0.1, 1))
                 elif key == ord("c") and device is not None:
                     print("Switching camera ...")
+                    feed.close()
                     cap.release()
                     found = _find_camera(args, "", start_after=device.index, verbose=False)
                     if found is None:  # nothing else works; go back to the old one
@@ -271,6 +280,7 @@ def cmd_live(args) -> int:
                         print("No usable camera left.")
                         break
                     cap, frame, device = found
+                    feed = start_feed(frame)
                     cam_label = f"cam {device.index}: {device.name}"
                     print(f"Using webcam {device.index}: {device.name}")
                 elif key == ord("p") and panel is not None:
@@ -287,6 +297,7 @@ def cmd_live(args) -> int:
     except KeyboardInterrupt:
         pass
     finally:
+        feed.close()
         cap.release()
         if cam is not None:
             cam.close()

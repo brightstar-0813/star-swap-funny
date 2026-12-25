@@ -15,7 +15,7 @@ Each frame, MediaPipe finds 478 face points, including the irises. The effects t
 | swap | w | Neural face swap toward the target photo. See below |
 | eyes | 1 | Recolors the iris with the target's color, ring by ring, keeping the pupil and catchlights |
 | beard | 2 | Warps the stubble and mustache from the target photo onto your face along the face mesh |
-| brows | 3 | Same as the beard, for the eyebrows |
+| brows | 3 | Single hairs, even density and the target's brown on the eyebrows |
 | marks | 4 | Moles and freckles from the target |
 | hair | 5 | Recolors the hair and eyebrows to the target's brown |
 | shape | 6 | Moves the face points toward the target's proportions, plus the 31 sliders in `[shape]` for eyes, brows, nose, mouth and face outline |
@@ -79,7 +79,7 @@ A preview window shows what your friend sees, and a "FaceFX controls" window ope
 | Tab | Controls |
 | --- | --- |
 | Face swap | Swap on or off and its strength, how much of your own skin texture and lips stays |
-| Colors and skin | Eye, hair and beard color and strength, eyebrow fullness, skin tone, the target's shading, moles, lip color |
+| Colors and skin | Eye, hair and beard color and strength, eyebrow hairs, skin tone, the target's shading, moles, lip color |
 | Eyes and brows | Eye opening, size, tilt, upper and lower lid height, inner corner, spacing; brow height, arch, inner ends, thickness; eyelid crease and eye socket depth |
 | Nose and mouth | Nose width, bridge width, nostril width, tip width, length, tip lift, bridge shading; mouth width, lip fullness, upper and lower lip, corners, distance to the nose |
 | Face | Lower face width, jaw corners, chin width and length, cheekbones, temples, forehead height, face length, cheek hollows; all shape and depth changes on or off, and how far the skin around a change follows it |
@@ -119,7 +119,7 @@ Edit `config.toml`. Each effect has `enabled` and `strength`. Strength 1 gives t
 
 ## Speed
 
-Measured with `bench` on an i7-12700, CPU only, at 1280x720: about 32 ms per frame with the default swap look. Landmarks take 12 ms, the swap 8 ms (6 ms of it the network), and hair, skin, beard and eyes the rest. In the looks without the swap, the shape warp takes 6 ms and beard, brows, marks, contour and sculpt 8 ms. In live video the shape slider offsets are worked out every second frame and reused in between, placed on the current head position. The hair model runs on a background thread. A 640x360 webcam is processed at its own size, which is about a quarter of the work.
+Measured with `bench` on an i7-12700, CPU only, at 1280x720: 22 to 29 ms per frame with the default swap look, a third of it for finding the face. Live video finds the face in the next picture while the current one is being edited, so finding the face adds no time per picture: about 27 ms per picture on a real webcam recording, preview window included. In the looks without the swap, the shape warp takes 6 ms and beard, brows, marks, contour and sculpt 8 ms. In live video the shape slider offsets are worked out every second frame and reused in between, placed on the current head position. The hair model runs on a background thread. A 640x360 webcam is processed at its own size, which is about a quarter of the work.
 
 `facefx/__init__.py` limits OpenBLAS to one thread. The shape warp solves a small linear system every frame, and with OpenBLAS's default thread pool that one solve took about 29 ms instead of 0.4 ms.
 

@@ -30,9 +30,9 @@ enabled = true
 strength = 1.6
 color = ""          # e.g. "#2a1d16" dark brown, "#9c6b3c" ginger, "#8c8a86" gray
 
-[brows]             # eyebrow shape from the reference; they also take the hair color
-enabled = false
-strength = 0.6
+[brows]             # single hairs, density and brown color from the reference
+enabled = true
+strength = 0.85
 
 [marks]             # moles and freckles from the reference
 enabled = false

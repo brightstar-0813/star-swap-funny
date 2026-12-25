@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 from facefx import regions as R
-from facefx.effects.detail import BeardColors, DetailTexture, detail_ratio
+from facefx.effects.detail import BeardColors, DetailTexture, detail_ratio, brow_layers
 from facefx.effects.eyes import IrisProfile, sample_iris_profile
 from facefx.effects.hair import StrandMap, sample_hair_lab
 from facefx.effects.lip_color import sample_lip_lab
@@ -33,6 +33,7 @@ class StyleReference:
     beard_colors: BeardColors | None = None
     strands: StrandMap | None = None  # hair texture of the user's own photo
     lip_lab: np.ndarray | None = None
+    brow_lab: np.ndarray | None = None  # eyebrow hairs
 
 
 def _poly(lm: np.ndarray, idx: list[int]) -> np.ndarray:
@@ -111,6 +112,11 @@ def build_reference(path: str | Path, tracker: FaceTracker | None = None,
     }
     alphas = {"beard": beard_alpha, "brows": brows_alpha, "marks": marks_alpha}
     textures = {name: DetailTexture.build(name, ratios[name], alphas[name], lm) for name in ("brows", "marks")}
+    # The hairs themselves: the darkest pixels inside the brows.
+    dark = ratios["brows"] @ _LUMA
+    in_brow = brows_core > 0.5
+    brow_lab = to_lab(img)[in_brow & (dark < np.percentile(dark[in_brow], 35))].mean(axis=0).astype(np.float32)
+    textures["brows"] = DetailTexture.build("brows", brow_layers(ratios["brows"], brows_alpha, fw), brows_alpha, lm)
     skin_lab = sample_skin_lab(img, lm)
     beard_cover, beard_colors = _beard_layers(img, ratios["beard"], beard_alpha, skin_lab, fw)
     textures["beard"] = DetailTexture.build("beard", beard_cover, beard_alpha, lm)
@@ -121,6 +127,7 @@ def build_reference(path: str | Path, tracker: FaceTracker | None = None,
         landmarks=lm,
         iris_profile=sample_iris_profile(img, lm),
         lip_lab=sample_lip_lab(img, lm),
+        brow_lab=brow_lab,
         skin_lab=skin_lab,
         beard_colors=beard_colors,
         source_landmarks=source_lm,

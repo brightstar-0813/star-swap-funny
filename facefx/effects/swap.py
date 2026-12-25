@@ -15,6 +15,7 @@ make is added to the frame, so the picture keeps its own sharpness and light.
 from __future__ import annotations
 
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import cv2
@@ -29,7 +30,7 @@ _ARCFACE = np.array([[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366],
                      [41.5493, 92.3655], [70.7299, 92.2041]], np.float32)
 _KEYPOINTS = [R.RIGHT_IRIS_CENTER, R.LEFT_IRIS_CENTER, R.NOSE_TIP, 61, 291]
 PATCH = 128
-_STUDENT_THREADS = 4
+_STUDENT_THREADS = 6
 
 
 def align(landmarks: np.ndarray, size: int = PATCH) -> np.ndarray | None:
@@ -154,6 +155,7 @@ class FaceSwap:
         self._live = live
         self._engine = engine
         self._failed = False
+        self._worker: ThreadPoolExecutor | None = None
 
     def _load(self) -> bool:
         if self._engine is None and not self._failed:
@@ -232,15 +234,29 @@ class FaceSwap:
 
     def apply(self, out: np.ndarray, landmarks: np.ndarray) -> None:
         """Swap the face in `out` in place."""
+        job = self.start(out, landmarks)
+        if job is not None:
+            self.finish(out, job)
+
+    def start(self, frame: np.ndarray, landmarks: np.ndarray):
+        """Set the network going on this frame's face. Returns a job for `finish`,
+        which must be called for the same frame, or None when there is nothing to do."""
         if self.strength <= 0 or not self._load():
-            return
+            return None
         m = align(landmarks)
         if m is None:
-            return
-        patch = crop_face(out, m)
-        area, drop, skin = self._masks(landmarks, m)
+            return None
+        patch = crop_face(frame, m)
+        if self._worker is None:
+            self._worker = ThreadPoolExecutor(1, thread_name_prefix="face-swap")
+        result = self._worker.submit(self._engine.swap, patch)
+        return result, patch, m, landmarks, self._masks(landmarks, m)
+
+    def finish(self, out: np.ndarray, job) -> None:
+        """Wait for the network and put the swapped face into `out`."""
+        result, patch, m, landmarks, (area, drop, skin) = job
         live = patch.astype(np.float32)
-        change = (self._retexture(self._engine.swap(patch).astype(np.float32), live, skin) - live) * area[..., None]
+        change = (self._retexture(result.result().astype(np.float32), live, skin) - live) * area[..., None]
         layers = np.dstack([change, drop]) * np.float32(self.strength)
 
         # Back into the frame. The change is smooth, so for a large face it is placed at half size.
@@ -272,17 +288,22 @@ class FaceSwap:
             add = cv2.resize(add, full, interpolation=cv2.INTER_LINEAR)[:y1 - y0, :x1 - x0]
             keep = cv2.resize(keep, full, interpolation=cv2.INTER_LINEAR)[:y1 - y0, :x1 - x0]
             soft = cv2.resize(soft, full, interpolation=cv2.INTER_LINEAR)[:y1 - y0, :x1 - x0]
-        fine = cv2.subtract(region, soft, dtype=cv2.CV_32F)
-        grain = cv2.min(cv2.max(fine, -_GRAIN), _GRAIN)
-        mixed = cv2.add(cv2.multiply(region, keep, dtype=cv2.CV_32F), add)
-        mixed = cv2.add(mixed, cv2.multiply(grain, 1.0 - keep))
-        region[:] = np.clip(mixed, 0, 255, out=mixed).round().astype(np.uint8)
+        # A few rows at a time, so the work stays in the CPU's cache.
+        for y in range(0, y1 - y0, _ROWS):
+            part, k = region[y:y + _ROWS], keep[y:y + _ROWS]
+            grain = cv2.subtract(part, soft[y:y + _ROWS], dtype=cv2.CV_32F)
+            np.clip(grain, -_GRAIN, _GRAIN, out=grain)
+            mixed = cv2.add(cv2.multiply(part, k, dtype=cv2.CV_32F), add[y:y + _ROWS])
+            mixed += grain * (1.0 - k)
+            np.rint(np.clip(mixed, 0, 255, out=mixed), out=mixed)
+            part[:] = mixed.astype(np.uint8)
 
 
 _TEXTURE = 12.0  # largest live skin detail put back, in 8-bit steps
 _TEXTURE_SIZE = 2.5  # blur in crop px that separates texture from shading
 _GRAIN = 4.0  # 8-bit steps
 _SHARPEN = 0.6
+_ROWS = 32  # rows blended at once
 _NOSE_TIP = [5, 45, 275, 129, 358, 98, 327, 2, 4]  # tip, wings and nostrils
 _DISC3 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
 _DISC7 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))

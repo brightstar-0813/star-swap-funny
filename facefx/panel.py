@@ -114,7 +114,7 @@ class ControlPanel:
         ttk.Label(g, textvariable=self._swap_status, width=44, wraplength=300).grid(row=0, column=0, sticky="w")
         ttk.Label(g, foreground="#555", wraplength=300, justify="left", text=(
             "The swap changes the whole face: eyes, brows, nose, mouth and skin. "
-            "The other tabs work on top of it. Brows, moles, shading, shape and depth "
+            "The other tabs work on top of it. Moles, shading, shape and depth "
             "were made for use without the swap, so keep them low or off with it."
         )).grid(row=1, column=0, sticky="w", pady=(6, 0))
 
@@ -125,7 +125,7 @@ class ControlPanel:
         g = self._group(left, "Hair and eyebrows")
         self._effect_row(g, "hair", "Hair color change", 0, 2.5)
         self._color_row(g, "hair", HAIR_COLORS)
-        self._effect_row(g, "brows", "Eyebrow fullness", 0, 2.0)
+        self._effect_row(g, "brows", "Eyebrow hairs", 0, 2.0)
         g = self._group(left, "Beard")
         self._effect_row(g, "beard", "Beard density", 0, 3.0)
         self._color_row(g, "beard", BEARD_COLORS)

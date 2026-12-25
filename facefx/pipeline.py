@@ -9,7 +9,7 @@ import numpy as np
 
 from facefx.config import COLOR_EFFECTS, EFFECT_NAMES, PICTURE_KEYS, SCULPT_KEYS, SHAPE_SLIDERS, SWAP_KEYS, Config
 from facefx.effects.contour import ContourEffect
-from facefx.effects.detail import BeardEffect, DetailEffect
+from facefx.effects.detail import BeardEffect, BrowEffect, DetailEffect
 from facefx.effects.eyes import IrisProfile, IrisRecolor
 from facefx.effects.hair import HairRecolor
 from facefx.effects.lip_color import LipColor
@@ -40,8 +40,8 @@ class FacePipeline:
 
         self.mapper = MeshMapper(ref.landmarks)
         self.details = {
-            name: DetailEffect(ref.textures[name], getattr(cfg, name).strength, getattr(cfg, name).enabled)
-            for name in ("brows", "marks")
+            "brows": BrowEffect(ref.textures["brows"], ref.brow_lab, ref.skin_lab, cfg.brows.strength, cfg.brows.enabled),
+            "marks": DetailEffect(ref.textures["marks"], cfg.marks.strength, cfg.marks.enabled),
         }
         if ref.beard_colors is not None:
             beard = BeardEffect(ref.textures["beard"], ref.beard_colors, cfg.beard.strength, cfg.beard.enabled)
@@ -197,8 +197,12 @@ class FacePipeline:
         """Return an edited copy of `frame` (BGR uint8). Never raises on a bad frame."""
         t0 = time.perf_counter()
         landmarks = self.tracker.detect(frame, timestamp_ms)
-        t1 = time.perf_counter()
-        self.timings = {"landmarks": (t1 - t0) * 1000}
+        return self.edit(frame, landmarks, (time.perf_counter() - t0) * 1000)
+
+    def edit(self, frame: np.ndarray, landmarks: np.ndarray | None, tracking_ms: float = 0.0) -> np.ndarray:
+        """`process` for a frame whose face is already tracked (see feed.py)."""
+        t0 = time.perf_counter() - tracking_ms / 1000
+        self.timings = {"landmarks": tracking_ms}
         if self.bypass:
             return frame.copy()
 
@@ -228,6 +232,11 @@ class FacePipeline:
     def _apply(self, out: np.ndarray, landmarks: np.ndarray | None) -> np.ndarray | None:
         """Apply the face effects in place; return the landmarks after the shape warp."""
         t = time.perf_counter()
+        # The swap network runs on its own thread while the steps below, which
+        # only need the camera picture, get done. It must see that plain picture.
+        swapping = None
+        if landmarks is not None and self.swap.enabled:
+            swapping = self._scaled(self.swap, lambda: self.swap.start(out, landmarks))
         # Skin color and the hair mask come from the unedited frame.
         live_skin = self.skin.update(out, landmarks) if landmarks is not None else self.skin.value
         conf = None
@@ -236,26 +245,30 @@ class FacePipeline:
                 conf = self._async_hair.update(out, landmarks)
             else:
                 conf = self.segmenter.hair_mask(out)
-
+        reshape = self.shape.enabled and self.shape.strength > 0
+        maps = None
+        if landmarks is not None and not reshape:
+            maps = self._detail_maps(landmarks, out.shape)
         self.timings["prep"] = (time.perf_counter() - t) * 1000
 
         t = time.perf_counter()
-        # The swap model must see the plain camera picture, so it goes first.
-        if landmarks is not None and self.swap.enabled:
-            self._scaled(self.swap, lambda: self.swap.apply(out, landmarks))
+        if swapping is not None:
+            self._scaled(self.swap, lambda: self.swap.finish(out, swapping))
         self.timings["swap"] = (time.perf_counter() - t) * 1000
 
         t = time.perf_counter()
         # Then the shape warp; every later effect uses the moved landmarks.
-        if landmarks is not None and self.shape.enabled and self.shape.strength > 0:
+        if landmarks is not None and reshape:
             landmarks = self._scaled(self.shape, lambda: self.shape.apply(out, landmarks))
+            maps = self._detail_maps(landmarks, out.shape)
         self.timings["shape"] = (time.perf_counter() - t) * 1000
 
         t = time.perf_counter()
         # Hair goes before skin tone: the hair effect tells skin from hair by
         # the live skin color, which the skin tone effect changes.
         if conf is not None:
-            if landmarks is not None and self.details["brows"].enabled:
+            # Over the swap the brows have their own color, a little darker than the hair.
+            if landmarks is not None and self.details["brows"].enabled and swapping is None:
                 conf = _with_brows(conf, landmarks, out.shape)
             self._scaled(self.hair, lambda: self.hair.apply(out, conf, live_skin, landmarks))
         if landmarks is not None and self.skin_tone is not None and self.skin_tone.enabled:
@@ -266,24 +279,27 @@ class FacePipeline:
             return None
 
         t = time.perf_counter()
-        active = [e for e in self.details.values() if e.enabled and e.strength > 0]
-        use_contour = self.contour.enabled and self.contour.strength > 0
-        tri_sets = [e.texture.tri_ids for e in active] + ([self.contour.tri_ids] if use_contour else [])
-        if tri_sets:
-            maps = self.mapper.compute(landmarks, out.shape, np.unique(np.concatenate(tri_sets)))
-            if maps is not None:
-                x0, y0, x1, y1 = maps.box
-                crop = out[y0:y1, x0:x1]
-                if use_contour:
-                    fw = face_width(landmarks)
-                    shade = self._scaled(self.contour, lambda: self.contour.factor(maps, crop, fw))
-                    factor = cv2.merge([shade, shade, shade])
-                else:
-                    factor = np.ones((y1 - y0, x1 - x0, 3), np.float32)
-                for e in active:
-                    factor *= self._scaled(e, lambda e=e: e.factor(maps, live_skin))
-                # convertScaleAbs rounds and saturates to uint8 in one pass.
-                out[y0:y1, x0:x1] = cv2.convertScaleAbs(cv2.multiply(crop.astype(np.float32), factor))
+        active, use_contour = self._active_details()
+        if maps is not None:
+            x0, y0, x1, y1 = maps.box
+            crop = out[y0:y1, x0:x1]
+            factor = None
+            if use_contour:
+                fw = face_width(landmarks)
+                shade = self._scaled(self.contour, lambda: self.contour.factor(maps, crop, fw))
+                factor = cv2.merge([shade, shade, shade])
+            brows = self.details["brows"]
+            for e in active:
+                if e is brows:
+                    continue
+                part = self._scaled(e, lambda e=e: e.factor(maps, live_skin))
+                factor = part if factor is None else cv2.multiply(factor, part)
+            # convertScaleAbs rounds and saturates to uint8 in one pass.
+            if factor is not None:
+                out[y0:y1, x0:x1] = cv2.convertScaleAbs(cv2.multiply(crop, factor, dtype=cv2.CV_32F))
+            if brows in active:
+                brows.over_swap = swapping is not None
+                self._scaled(brows, lambda: brows.apply(crop, maps, live_skin))
         if self.sculpt.enabled:
             self._scaled(self.sculpt, lambda: self.sculpt.apply(out, landmarks))
         self.timings["detail"] = (time.perf_counter() - t) * 1000
@@ -295,6 +311,18 @@ class FacePipeline:
             self._scaled(self.lip_color, lambda: self.lip_color.apply(out, landmarks, live_skin))
         self.timings["eyes"] = (time.perf_counter() - t) * 1000
         return landmarks
+
+    def _active_details(self) -> tuple[list, bool]:
+        active = [e for e in self.details.values() if e.enabled and e.strength > 0]
+        return active, self.contour.enabled and self.contour.strength > 0
+
+    def _detail_maps(self, landmarks: np.ndarray, shape):
+        """The mesh warp for the active texture effects, or None when there are none."""
+        active, use_contour = self._active_details()
+        tri_sets = [e.texture.tri_ids for e in active] + ([self.contour.tri_ids] if use_contour else [])
+        if not tri_sets:
+            return None
+        return self.mapper.compute(landmarks, shape, np.unique(np.concatenate(tri_sets)))
 
     def close(self) -> None:
         if self._async_hair is not None:

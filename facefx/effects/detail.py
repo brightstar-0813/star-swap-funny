@@ -160,3 +160,65 @@ class BeardEffect(DetailEffect):
         # more than twice as slow here.
         return cv2.merge([cv2.multiply(1.0 + cb * float(g_base[i] - 1.0), 1.0 + ch * float(g_hair[i] - 1.0))
                           for i in range(3)])
+
+
+def brow_layers(ratio: np.ndarray, alpha: np.ndarray, face_px: float) -> np.ndarray:
+    """Single hairs, density and coverage of the reference brows, (h, w, 3).
+
+    The darkening `ratio` is split in two: its smooth part (density) and what is
+    left (hairs: below 1 on a hair, above 1 in the gap next to it, 1 on average).
+    """
+    lum = ratio @ np.array([0.114, 0.587, 0.299], np.float32)
+    density = cv2.GaussianBlur(lum, (0, 0), 0.012 * face_px)
+    hairs = np.clip(lum / np.maximum(density, 1e-3), 0.4, 1.6)
+    cover = np.clip((1.0 - density) / 0.35, 0.0, 1.0)
+    return np.dstack([hairs, density, cover]).astype(np.float32)
+
+
+class BrowEffect(DetailEffect):
+    """Eyebrows with single hairs, even density and the reference's brown.
+
+    On top of the face swap (`over_swap`) the brows are already dark and in the
+    right shape but smooth, patchy and, in cool light, purple. So only a little
+    darkening is added there; the hairs and the color do the work.
+    """
+
+    def __init__(self, texture: DetailTexture, color_lab: np.ndarray, ref_skin: np.ndarray | None,
+                 strength: float = 1.0, enabled: bool = True):
+        super().__init__(texture, strength, enabled)
+        self.color_lab = np.asarray(color_lab, np.float32)
+        self.ref_skin = ref_skin
+        self.over_swap = False
+        self.hair_depth = 1.6  # a webcam softens hairs, so they are drawn deeper than in the photo
+        self.density = 0.15  # share of the reference darkening added over the swap
+        self.color = 0.8
+
+    def _tint(self, live_skin: np.ndarray | None) -> np.ndarray:
+        """BGR of the brow color for a gray value of 1."""
+        lab = adapt_color(self.color_lab, self.ref_skin, live_skin, chroma=0.3)
+        # Cool light would turn brown hair gray or purple; keep most of its own color.
+        lab[1:] = np.maximum(lab[1:], 0.8 * self.color_lab[1:])
+        lab[1] = min(float(lab[1]), float(self.color_lab[1]) + 1.0)
+        bgr = np.maximum(from_lab(lab[None, None])[0, 0], 1.0)
+        return bgr / float(bgr @ np.array([0.114, 0.587, 0.299], np.float32))
+
+    def apply(self, crop: np.ndarray, maps: WarpMaps, live_skin: np.ndarray | None = None) -> None:
+        """Draw the brows into `crop`, the part of the frame `maps` covers, in place."""
+        blend, boost = split_strength(self.strength)
+        tex = remap_pyramid(self.texture.pyramid, maps, -0.4, between=True)
+        rows = np.flatnonzero(cv2.reduce(tex[..., 3], 1, cv2.REDUCE_MAX)[:, 0] > 0.004)
+        if len(rows) == 0:
+            return
+        y0, y1 = int(rows[0]), int(rows[-1]) + 1
+        part = crop[y0:y1]
+        hairs, density, cover, alpha = cv2.split(tex[y0:y1])
+        alpha = alpha * blend
+        depth = self.hair_depth * boost
+        shade = cv2.pow(np.maximum(hairs, 0.05), depth) * \
+            cv2.pow(np.maximum(density, 0.05), (self.density if self.over_swap else 1.0) * boost)
+        shade = 1.0 + alpha * (np.clip(shade, 0.2, 1.12) - 1.0)
+        gray = cv2.cvtColor(part, cv2.COLOR_BGR2GRAY).astype(np.float32)
+        w = alpha * cover * cover * self.color  # thin edges keep the skin's color
+        tint = self._tint(live_skin)
+        mixed = [((1.0 - w) * part[..., i] + w * gray * float(tint[i])) * shade for i in range(3)]
+        part[:] = cv2.convertScaleAbs(cv2.merge(mixed))

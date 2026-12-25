@@ -1,0 +1,90 @@
+"""Eyebrow hairs, and leaving the white of the eye alone."""
+
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+from facefx.effects.detail import BrowEffect, DetailTexture, brow_layers
+from facefx.effects.eyes import EYES, IrisProfile, IrisRecolor
+from facefx.imaging import from_lab, to_lab
+from facefx.mesh import WarpMaps
+from facefx.effects.swap import FaceSwap
+from facefx.imaging import imread
+from facefx.tracker import FaceTracker
+
+BROWN = np.array([25.0, 5.0, 8.0], np.float32)
+SKIN = np.array([60.0, 12.0, 18.0], np.float32)
+COOL_SKIN = np.array([45.0, 12.0, 4.0], np.float32)
+
+
+def _brow(strength=1.0):
+    h, w = 80, 160
+    ratio = np.full((h, w, 3), 0.7, np.float32)
+    ratio[:, ::6] = 0.35  # hairs
+    alpha = np.zeros((h, w), np.float32)
+    alpha[20:60, 20:140] = 1.0
+    tex = np.dstack([brow_layers(ratio, alpha, 400.0), alpha]).astype(np.float32)
+    effect = BrowEffect(DetailTexture("brows", [tex], np.array([0])), BROWN, SKIN, strength)
+    gx, gy = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
+    return effect, WarpMaps(gx, gy, (0, 0, w, h), 1.0)
+
+
+def test_smooth_purple_brow_gets_hairs_and_turns_brown():
+    effect, maps = _brow()
+    effect.over_swap = True
+    purple = from_lab(np.array([[[22.0, 10.0, -12.0]]], np.float32))[0, 0].round().astype(np.uint8)
+    crop = np.full((80, 160, 3), purple, np.uint8)
+    before = crop.copy()
+    effect.apply(crop, maps, COOL_SKIN)
+    inside = to_lab(crop[25:55, 30:130])
+    assert inside[..., 2].mean() > 0  # yellow side of gray: brown, not purple
+    assert inside[..., 0].std() > 2  # hairs
+    assert np.array_equal(crop[:18], before[:18]) and np.array_equal(crop[:, :18], before[:, :18])
+
+
+def test_brow_darkens_less_over_the_swap():
+    effect, maps = _brow()
+    skin = np.full((80, 160, 3), (90, 110, 150), np.uint8)
+    results = []
+    for over in (True, False):
+        effect.over_swap, crop = over, skin.copy()
+        effect.apply(crop, maps, SKIN)
+        results.append(crop[25:55, 30:130].mean())
+    assert results[1] < results[0] - 5 < skin.mean()
+
+
+@pytest.fixture(scope="module")
+def face():
+    src = imread(Path(__file__).resolve().parent.parent / "Original.jpg")
+    tracker = FaceTracker()
+    landmarks = tracker.detect(src)
+    tracker.close()
+    return src, landmarks
+
+
+def test_no_iris_is_painted_on_the_white_of_the_eye(face):
+    src, landmarks = face
+    white = np.full_like(src, 190)
+    out = white.copy()
+    IrisRecolor(IrisProfile.flat(np.array([35.0, 0.0, 20.0], np.float32)), 1.0).apply(out, landmarks, SKIN)
+    assert np.array_equal(out, white)
+    out = src.copy()
+    IrisRecolor(IrisProfile.flat(np.array([35.0, 0.0, 20.0], np.float32)), 1.0).apply(out, landmarks, SKIN)
+    assert not np.array_equal(out, src)
+
+
+def test_swap_keeps_camera_grain_neutral(face):
+    # cv2.max(image, number) applies to blue only; the kept grain was blue specks.
+    class Same:
+        def swap(self, patch):
+            return cv2.GaussianBlur(patch, (0, 0), 2).astype(np.float32)
+
+    src, landmarks = face
+    gray = cv2.cvtColor(cv2.cvtColor(src, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
+    gray = np.clip(gray + np.random.default_rng(0).integers(-3, 4, gray.shape[:2])[..., None], 0, 255).astype(np.uint8)
+    out = gray.copy()
+    FaceSwap(src, landmarks, engine=Same(), live_nose=0.0).apply(out, landmarks)
+    assert not np.array_equal(out, gray)
+    assert np.ptp(out.astype(int), axis=2).max() <= 1
