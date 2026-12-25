@@ -88,3 +88,19 @@ def test_swap_keeps_camera_grain_neutral(face):
     FaceSwap(src, landmarks, engine=Same(), live_nose=0.0).apply(out, landmarks)
     assert not np.array_equal(out, gray)
     assert np.ptp(out.astype(int), axis=2).max() <= 1
+
+
+def test_swap_does_not_turn_the_eye_whites_blue(face):
+    class Blue:
+        def swap(self, patch):
+            return np.clip(patch.astype(np.float32) + [40.0, 0.0, -10.0], 0, 255)
+
+    src, landmarks = face
+    gray = np.full_like(src, 120)
+    out = gray.copy()
+    FaceSwap(src, landmarks, engine=Blue()).apply(out, landmarks)
+    for eye_idx, _, _ in EYES:
+        x, y = landmarks[eye_idx, :2].mean(0).astype(int)
+        assert np.ptp(out[y, x].astype(int)) <= 4
+    x, y = (0.6 * landmarks[1, :2] + 0.4 * landmarks[234, :2]).astype(int)  # the cheek still changes
+    assert int(out[y, x, 0]) - int(out[y, x, 2]) > 25

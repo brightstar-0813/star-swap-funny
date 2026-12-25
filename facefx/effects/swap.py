@@ -178,9 +178,10 @@ class FaceSwap:
                 print(f"face swap not available: {exc}")
         return self._engine is not None
 
-    def _masks(self, landmarks: np.ndarray, m: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def _masks(self, landmarks: np.ndarray, m: np.ndarray) -> tuple[np.ndarray, ...]:
         """In the crop: how much of the change to apply, how much live fine detail to
-        take out, and where the live skin texture goes back into the swapped face."""
+        take out, where the live skin texture goes back into the swapped face, and the
+        eye openings."""
         pts = landmarks[:, :2] @ m[:, :2].T + m[:, 2]
 
         def fill(*polys, value=1.0, on=None):
@@ -215,7 +216,7 @@ class FaceSwap:
         keep = min(max(self.skin_detail, 0.0), 1.0) * (1.0 - moved)
         mouth = cv2.GaussianBlur(cv2.dilate(fill(pts[R.LIPS_OUTER]), _DISC3), (0, 0), 1.0)
         skin = keep * (1.0 - eyes) * (1.0 - mouth)
-        return area, area * (1.0 - np.maximum(keep, eyes)), skin
+        return area, area * (1.0 - np.maximum(keep, eyes)), skin, eyes
 
     @staticmethod
     def _retexture(swapped: np.ndarray, patch: np.ndarray, skin: np.ndarray) -> np.ndarray:
@@ -254,9 +255,17 @@ class FaceSwap:
 
     def finish(self, out: np.ndarray, job) -> None:
         """Wait for the network and put the swapped face into `out`."""
-        result, patch, m, landmarks, (area, drop, skin) = job
+        result, patch, m, landmarks, (area, drop, skin, eyes) = job
         live = patch.astype(np.float32)
-        change = (self._retexture(result.result().astype(np.float32), live, skin) - live) * area[..., None]
+        change = self._retexture(result.result().astype(np.float32), live, skin) - live
+        # The network turns the whites of the eyes blue. There only its light and dark
+        # changes are used; the color stays the camera's.
+        rows = np.flatnonzero(eyes.max(axis=1) > 0)
+        if len(rows):
+            part = change[rows[0]:rows[-1] + 1]
+            gray = cv2.cvtColor(part, cv2.COLOR_BGR2GRAY)
+            part += eyes[rows[0]:rows[-1] + 1, :, None] * (gray[..., None] - part)
+        change *= area[..., None]
         layers = np.dstack([change, drop]) * np.float32(self.strength)
 
         # Back into the frame. The change is smooth, so for a large face it is placed at half size.
