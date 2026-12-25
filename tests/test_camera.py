@@ -106,6 +106,7 @@ def _patch_vc(monkeypatch, sizes):
         return vc
 
     monkeypatch.setattr(C.cv2, "VideoCapture", factory)
+    monkeypatch.setattr(C, "media_foundation_index", lambda i: i)
     monkeypatch.setattr(C.sys, "platform", "win32")
     return made
 
@@ -148,3 +149,25 @@ def test_compressed_video_survives_setting_the_frame_rate(monkeypatch):
     monkeypatch.setattr(C.cv2, "VideoCapture", lambda *a: ResetsFormat({cv2.CAP_DSHOW: [(1280, 720)] * 2}, *a))
     monkeypatch.setattr(C.sys, "platform", "win32")
     assert C.video_format(C.open_camera(0, 1280, 720, 30)) == "MJPG"
+
+
+def test_media_foundation_index_matches_by_name(monkeypatch):
+    import cv2
+    import cv2_enumerate_cameras as E
+    from types import SimpleNamespace as Cam
+
+    lists = {cv2.CAP_DSHOW: ["YouCam", "USB", "OBS", "USB"], cv2.CAP_MSMF: ["USB", "YouCam", "USB"]}
+    monkeypatch.setattr(E, "enumerate_cameras", lambda b: [Cam(index=i, name=n) for i, n in enumerate(lists[b])])
+    assert [C.media_foundation_index(i) for i in range(4)] == [1, 0, None, 2]
+    assert C.media_foundation_index(9) is None
+
+
+def test_open_camera_uses_the_same_camera_in_media_foundation(monkeypatch):
+    import cv2
+    opened = []
+    sizes = {cv2.CAP_DSHOW: [(640, 360)] * 2, cv2.CAP_MSMF: [(1280, 720)] * 2}
+    monkeypatch.setattr(C.cv2, "VideoCapture", lambda i, b: opened.append((i, b)) or FakeVC(sizes, i, b))
+    monkeypatch.setattr(C.sys, "platform", "win32")
+    monkeypatch.setattr(C, "media_foundation_index", lambda i: 1)
+    C.open_camera(0, 1280, 720, 30)
+    assert opened[-1] == (1, cv2.CAP_MSMF)

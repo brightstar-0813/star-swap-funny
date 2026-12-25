@@ -48,6 +48,28 @@ def list_cameras(max_unnamed: int = 5) -> list[CameraDevice]:
     return [CameraDevice(i, f"camera {i}") for i in range(max_unnamed)]
 
 
+def media_foundation_index(index: int) -> int | None:
+    """The Media Foundation index of the camera at a DirectShow index.
+
+    The two systems number cameras differently, so the same number can be
+    another camera. Cameras are matched by name (and by position among equal
+    names). None means Media Foundation does not have this camera.
+    """
+    try:
+        from cv2_enumerate_cameras import enumerate_cameras
+
+        dshow = [(c.index, c.name) for c in enumerate_cameras(cv2.CAP_DSHOW)]
+        msmf = [(c.index, c.name) for c in enumerate_cameras(cv2.CAP_MSMF)]
+    except Exception:  # no names available: the plain index is the only guess
+        return index
+    name = next((n for i, n in dshow if i == index), None)
+    if name is None:
+        return None if dshow else index
+    nth = [i for i, n in dshow if n == name].index(index)
+    same = [i for i, n in msmf if n == name]
+    return same[nth] if nth < len(same) else None
+
+
 def _configure(cap: cv2.VideoCapture, width: int, height: int, fps: int, fourcc_first: bool) -> tuple[int, int]:
     mjpg = cv2.VideoWriter_fourcc(*"MJPG")
     if fourcc_first:
@@ -82,8 +104,11 @@ def open_camera(index: int, width: int, height: int, fps: int) -> cv2.VideoCaptu
     backends = [cv2.CAP_DSHOW, cv2.CAP_MSMF] if sys.platform == "win32" else [cv2.CAP_ANY]
     best, best_area = None, -1
     for backend in backends:
+        number = media_foundation_index(index) if backend == cv2.CAP_MSMF else index
+        if number is None:
+            continue
         for fourcc_first in (True, False):
-            cap = cv2.VideoCapture(index, backend)
+            cap = cv2.VideoCapture(number, backend)
             if not cap.isOpened():
                 cap.release()
                 break  # this backend cannot open the camera at all

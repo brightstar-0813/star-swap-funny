@@ -11,7 +11,7 @@ source = "Original.jpg"
 # Which webcam to use: "" picks the first real camera (virtual ones such as
 # OBS Virtual Camera are skipped). Or give its number ("1") or part of its
 # name ("logitech"). Run "FaceFX.exe cameras" to see the list.
-camera = ""
+camera = "youcam"
 
 [swap]              # neural face swap toward the reference photo (key w)
 enabled = true
