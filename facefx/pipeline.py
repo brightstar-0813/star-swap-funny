@@ -249,9 +249,13 @@ class FacePipeline:
             else:
                 conf = self.segmenter.hair_mask(out)
         reshape = self.shape.enabled and self.shape.strength > 0
-        maps = None
-        if landmarks is not None and not reshape:
-            maps = self._detail_maps(landmarks, out.shape)
+        maps = bend = None
+        moved = landmarks
+        if landmarks is not None:
+            if reshape:
+                moved, bend = self._scaled(self.shape, lambda: self.shape.plan(out.shape, landmarks,
+                                                                               over_swap=swapping is not None))
+            maps = self._detail_maps(moved, out.shape)
         self.timings["prep"] = (time.perf_counter() - t) * 1000
 
         t = time.perf_counter()
@@ -262,8 +266,8 @@ class FacePipeline:
         t = time.perf_counter()
         # Then the shape warp; every later effect uses the moved landmarks.
         if landmarks is not None and reshape:
-            landmarks = self._scaled(self.shape, lambda: self.shape.apply(out, landmarks))
-            maps = self._detail_maps(landmarks, out.shape)
+            self.shape.warper.draw(out, bend)
+            landmarks = moved
         self.timings["shape"] = (time.perf_counter() - t) * 1000
 
         t = time.perf_counter()

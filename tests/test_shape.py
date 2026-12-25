@@ -156,3 +156,28 @@ def test_cached_slider_offsets_follow_the_head():
     # A slider change is picked up at once.
     sliders.brow_height = 0.1
     assert np.allclose(morph._slider_offsets(moved), sliders.offsets(moved))
+
+
+def test_jaw_over_the_swap_leaves_the_rest_of_the_face_alone(face):
+    img, lm = face
+    morph = ShapeMorph(None, ShapeSliders(jaw_angle=0.05, chin_width=0.15))
+    target, maps = morph.plan(img.shape, lm, over_swap=True)
+    out = img.copy()
+    morph.warper.draw(out, maps)
+    width = lambda p, a, b: float(np.linalg.norm(p[a, :2] - p[b, :2]))
+    assert width(target, 172, 397) > 1.02 * width(lm, 172, 397)  # jaw corners
+    assert width(target, 149, 378) > 1.05 * width(lm, 149, 378)  # chin
+    still = sorted(set(R.LIPS_ALL + R.NOSE + R.RIGHT_EYE + R.LEFT_EYE + R.RIGHT_BROW + R.LEFT_BROW))
+    assert np.allclose(target[still], lm[still])
+    assert np.array_equal(out[:int(lm[R.NOSE_TIP, 1] - 0.2 * R.face_width(lm))],
+                          img[:int(lm[R.NOSE_TIP, 1] - 0.2 * R.face_width(lm))])
+    neck = int(lm[R.CHIN, 1] + 0.2 * R.face_width(lm))
+    assert np.array_equal(out[neck:], img[neck:])
+    assert not np.array_equal(out, img)
+
+
+def test_other_sliders_still_change_the_whole_face_over_the_swap(face):
+    img, lm = face
+    morph = ShapeMorph(None, ShapeSliders(jaw_angle=0.05, eye_open=0.2))
+    target, _ = morph.plan(img.shape, lm, over_swap=True)
+    assert np.abs(target[R.RIGHT_EYE] - lm[R.RIGHT_EYE]).max() > 0.5

@@ -78,6 +78,14 @@ EYES = (
 BROWS = ((R.RIGHT_BROW, R.RIGHT_EYE, -1.0), (R.LEFT_BROW, R.LEFT_EYE, 1.0))
 
 
+# The sliders that only move the outline of the lower face.
+JAW_SLIDERS = ("face_width", "jaw_angle", "chin_width", "chin_length")
+# The jaw warp ends this close around the face. Further out the neck widens with
+# the jaw, which looks heavy instead of angular.
+JAW_RING = 1.2
+_LIPS_AND_NOSE = np.array(sorted(set(R.LIPS_ALL) | set(R.NOSE)), dtype=np.int32)
+
+
 def _bump(x: np.ndarray, center: float, width: float) -> np.ndarray:
     return np.exp(-(((x - center) / max(width, 1e-6)) ** 2))
 
@@ -147,10 +155,38 @@ class ShapeWarper:
 
         With `in_place` the frame itself is changed and returned.
         """
-        h, w = frame.shape[:2]
-        ring = _anchor_ring(live)
-        src = np.concatenate([live[CONTROL, :2], ring]).astype(np.float64)
-        dst = np.concatenate([target[CONTROL, :2], ring]).astype(np.float64)
+        out = frame if in_place else frame.copy()
+        self.draw(out, self.maps(frame.shape, live, target))
+        return out
+
+    @staticmethod
+    def draw(frame: np.ndarray, maps) -> None:
+        """Warp `frame` in place with the result of `maps`."""
+        if maps is None:
+            return
+        (x0, y0, x1, y1), map_x, map_y = maps
+        # Cubic: bilinear resampling at sub-pixel offsets loses about a fifth
+        # of the fine skin texture, and the face then looks smoother than the
+        # rest of the picture.
+        frame[y0:y1, x0:x1] = cv2.remap(frame, map_x, map_y, interpolation=cv2.INTER_CUBIC,
+                                        borderMode=cv2.BORDER_REPLICATE)
+
+    def maps(self, frame_shape, live: np.ndarray, target: np.ndarray, top: float | None = None):
+        """Where each pixel of the warped area comes from, or None when there is nothing to do.
+
+        `top` limits the warp to the picture below that row, fading in under it.
+        """
+        h, w = frame_shape[:2]
+        whole = ring = _anchor_ring(live) if top is None else _anchor_ring(live, JAW_RING, 40)
+        control = CONTROL
+        if top is not None:
+            control = CONTROL[live[CONTROL, 1] > top]
+            ring = ring[ring[:, 1] > top]
+            if len(control) < 8 or len(ring) < 3:
+                return None
+        src = np.concatenate([live[control, :2], ring]).astype(np.float64)
+        dst = np.concatenate([target[control, :2], ring]).astype(np.float64)
+        ring = whole  # the whole ellipse gives the size and the fade
 
         # Thin-plate spline from destination positions to the backward offset (src - dst).
         n = len(dst)
@@ -166,13 +202,15 @@ class ShapeWarper:
         try:
             coef = np.linalg.solve(a, rhs)
         except np.linalg.LinAlgError:
-            return frame
+            return None
 
         x0, y0 = np.floor(ring.min(0)).astype(int)
         x1, y1 = np.ceil(ring.max(0)).astype(int) + 1
+        if top is not None:
+            y0 = max(int(y0), int(top))
         x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, w), min(y1, h)
         if x1 - x0 < 4 or y1 - y0 < 4:
-            return frame
+            return None
         step = max(2, int(scale * self.grid_step_frac))
         gx = np.arange(x0, x1 + step, step, dtype=np.float64)
         gy = np.arange(y0, y1 + step, step, dtype=np.float64)
@@ -188,6 +226,8 @@ class ShapeWarper:
         ry = max(np.ptp(ring[:, 1]) / 2, 1.0)
         e = np.sqrt(((pts[:, 0] - c[0]) / rx) ** 2 + ((pts[:, 1] - c[1]) / ry) ** 2).reshape(len(gy), len(gx))
         fade = np.clip((1.05 - e) / 0.1, 0.0, 1.0)
+        if top is not None:
+            fade = fade * np.clip((gy[:, None] - y0) / max(0.12 * ry, 1.0), 0.0, 1.0)
         disp *= fade[..., None]
 
         bw, bh = x1 - x0, y1 - y0
@@ -197,13 +237,7 @@ class ShapeWarper:
         # same everywhere and well under a pixel of displacement error.
         map_x = full[..., 0] + np.arange(x0, x1, dtype=np.float32)[None, :]
         map_y = full[..., 1] + np.arange(y0, y1, dtype=np.float32)[:, None]
-        # Cubic: bilinear resampling at sub-pixel offsets loses about a fifth
-        # of the fine skin texture, and the face then looks smoother than the
-        # rest of the picture.
-        warped = cv2.remap(frame, map_x, map_y, interpolation=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
-        out = frame if in_place else frame.copy()
-        out[y0:y1, x0:x1] = warped
-        return out
+        return (x0, y0, x1, y1), map_x, map_y
 
 
 @dataclass
@@ -545,9 +579,40 @@ class ShapeMorph:
 
     def apply(self, frame: np.ndarray, landmarks: np.ndarray) -> np.ndarray:
         """Warp `frame` in place; return the landmarks of the warped face."""
+        target, maps = self.plan(frame.shape, landmarks)
+        self.warper.draw(frame, maps)
+        return target
+
+    def plan(self, frame_shape, landmarks: np.ndarray, over_swap: bool = False):
+        """The warped face's landmarks and the maps for `warper.draw`.
+
+        Over the face swap, which already carries the target's eyes, nose and
+        mouth, jaw and chin changes alone take a shorter way: only the picture
+        below the nose bridge is worked out, and lips and nose stay put.
+        """
+        set_sliders = {k for k, v in vars(self.sliders).items() if k != "soften" and v}
+        if over_swap and set_sliders <= set(JAW_SLIDERS):
+            return self._plan_jaw(frame_shape, landmarks)
+        target = self._target(landmarks)
+        return target, self.warper.maps(frame_shape, landmarks, target)
+
+    def _plan_jaw(self, frame_shape, landmarks: np.ndarray):
+        target = self._target(landmarks)
+        p = landmarks[:, :2]
+        eye_line = 0.5 * (p[R.RIGHT_EYE].mean(0) + p[R.LEFT_EYE].mean(0))
+        down = p[R.CHIN] - eye_line
+        length = max(float(np.hypot(*down)), 1.0)
+        # 0 at the eyes and 1 at the chin; the change fades in below the cheekbones.
+        t = np.clip(((p - eye_line) @ (down / length) / length - 0.25) / 0.3, 0.0, 1.0)
+        weight = t * t * (3.0 - 2.0 * t)
+        weight[_LIPS_AND_NOSE] = 0.0
+        target = landmarks + (target - landmarks) * weight[:, None].astype(np.float32)
+        top = float(p[weight > 0, 1].min()) - 0.1 * length if (weight > 0).any() else 0.0
+        return target, self.warper.maps(frame_shape, landmarks, target, top=top)
+
+    def _target(self, landmarks: np.ndarray) -> np.ndarray:
         target = landmarks.copy()
         if self.delta is not None:
             target = self.delta.target_landmarks(landmarks, self.strength)
         target[:, :2] += (self._slider_offsets(landmarks) * self.strength).astype(np.float32)
-        self.warper.warp(frame, landmarks, target, in_place=True)
         return target

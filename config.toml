@@ -44,14 +44,15 @@ strength = 1.1
 color = ""          # e.g. "#8a5a32" for a lighter brown
 
 [shape]             # face proportions (key 6)
-enabled = false
+enabled = true
 strength = 1.0      # scales everything in this section
 # Hand-set values on top of the measured target shape, not measured from
 # target.png (target.png has almost the same proportions as Original.jpg).
 # Fractions: 0.1 = 10 percent. 0 leaves that feature alone. The control
 # panel changes these too, and its Save button writes them here.
-# Off by default, because the face swap already changes these features. Moving
-# a slider in the control panel turns this on. looks/European.toml has a full
+# With the face swap on, only the jaw and chin are changed here: the swap already
+# carries the target's eyes, nose and mouth. Setting any other slider works the
+# whole face out again and costs about 4 ms more per picture. looks/European.toml has a full
 # set of values for use without the swap.
 # Eyes
 eye_open = 0.0     # taller eye openings
@@ -83,8 +84,8 @@ philtrum = 0.0      # positive = mouth further from the nose
 # Face
 face_width = 0.0  # negative = narrower jaw and lower face
 cheekbones = 0.0  # positive = wider at the cheekbones
-jaw_angle = 0.0    # positive = wider at the jaw corners
-chin_width = 0.0
+jaw_angle = 0.02   # positive = wider at the jaw corners
+chin_width = 0.12
 chin_length = 0.0  # positive = longer chin
 face_length = 0.0   # positive = longer face below the eyes
 forehead = 0.0      # positive = taller forehead
