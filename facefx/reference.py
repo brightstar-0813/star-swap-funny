@@ -11,7 +11,7 @@ import numpy as np
 from facefx import regions as R
 from facefx.effects.detail import BeardColors, DetailTexture, detail_ratio
 from facefx.effects.eyes import IrisProfile, sample_iris_profile
-from facefx.effects.hair import sample_hair_lab
+from facefx.effects.hair import StrandMap, sample_hair_lab
 from facefx.effects.lip_color import sample_lip_lab
 from facefx.imaging import feather, fill_poly_mask, imread, to_lab
 from facefx.skin import sample_skin_lab
@@ -31,6 +31,7 @@ class StyleReference:
     ratios: dict[str, np.ndarray]
     source_landmarks: np.ndarray | None = None  # the user's neutral photo, for the shape morph
     beard_colors: BeardColors | None = None
+    strands: StrandMap | None = None  # hair texture of the user's own photo
     lip_lab: np.ndarray | None = None
 
 
@@ -48,11 +49,12 @@ def build_reference(path: str | Path, tracker: FaceTracker | None = None,
     img = imread(path)
     own_tracker = tracker is None
     tracker = tracker or FaceTracker(mode="image")
-    source_lm = None
+    source_lm = source_img = None
     try:
         lm = tracker.detect(img)
         if source is not None and Path(source).exists():
-            source_lm = tracker.detect(imread(source))
+            source_img = imread(source)
+            source_lm = tracker.detect(source_img)
     finally:
         if own_tracker:
             tracker.close()
@@ -63,6 +65,9 @@ def build_reference(path: str | Path, tracker: FaceTracker | None = None,
     segmenter = segmenter or HairSegmenter()
     try:
         hair_conf = segmenter.hair_mask(img)
+        strands = None
+        if source_lm is not None:
+            strands = StrandMap(source_img, segmenter.hair_mask(source_img), source_lm)
     finally:
         if own_seg:
             segmenter.close()
@@ -119,6 +124,7 @@ def build_reference(path: str | Path, tracker: FaceTracker | None = None,
         skin_lab=skin_lab,
         beard_colors=beard_colors,
         source_landmarks=source_lm,
+        strands=strands,
         hair_mean=None if hair_stats is None else hair_stats[0],
         hair_std=None if hair_stats is None else hair_stats[1],
         textures=textures,

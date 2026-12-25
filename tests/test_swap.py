@@ -257,3 +257,25 @@ def test_own_nose_keeps_the_live_nose_tip_only(face):
     assert _change(src, swapped, tip, 3) > 20
     assert abs(_change(src, own, tip, 3)) < 3
     assert _change(src, own, _cheek(lm)) == pytest.approx(_change(src, swapped, _cheek(lm)), abs=0.5)
+
+
+def test_texture_sharpness_changes_smoothly_with_face_size():
+    from types import SimpleNamespace
+
+    from facefx.mesh import remap_pyramid
+
+    pyr = [np.full((64 >> i, 64 >> i), float(i), np.float32) for i in range(4)]
+    grid = np.full((4, 4), 20.0, np.float32)
+    levels = [float(remap_pyramid(pyr, SimpleNamespace(scale=s, map_x=grid, map_y=grid), between=True)[0, 0])
+              for s in np.geomspace(0.9, 0.2, 40)]
+    steps = np.diff(levels)
+    assert (steps >= 0).all() and steps.max() < 0.2
+
+
+def test_hazel_eyes_do_not_turn_green_in_cool_light():
+    from facefx.effects.eyes import IrisProfile, IrisRecolor
+
+    hazel = IrisProfile.flat(np.array([20.5, 2.3, 5.1], np.float32))
+    eyes = IrisRecolor(hazel, ref_skin=np.array([63.7, 16.2, 17.6], np.float32))
+    mean = eyes._profile_for(np.array([47.0, 11.5, 1.5], np.float32)).mean
+    assert mean[1] >= 2.2 and mean[2] > 4

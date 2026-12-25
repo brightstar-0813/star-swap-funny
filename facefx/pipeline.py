@@ -57,6 +57,7 @@ class FacePipeline:
         if ref.hair_mean is not None or cfg.hair.color:
             self.hair = HairRecolor(np.zeros(3, np.float32), np.ones(3, np.float32), cfg.hair.strength,
                                     cfg.hair.enabled)
+            self.hair.strands = ref.strands
             self.set_color("hair", cfg.hair.color)
         self.skin = SkinTracker()
 
@@ -256,7 +257,7 @@ class FacePipeline:
         if conf is not None:
             if landmarks is not None and self.details["brows"].enabled:
                 conf = _with_brows(conf, landmarks, out.shape)
-            self._scaled(self.hair, lambda: self.hair.apply(out, conf, live_skin))
+            self._scaled(self.hair, lambda: self.hair.apply(out, conf, live_skin, landmarks))
         if landmarks is not None and self.skin_tone is not None and self.skin_tone.enabled:
             self._scaled(self.skin_tone, lambda: self.skin_tone.apply(out, landmarks, live_skin))
         self.timings["color"] = (time.perf_counter() - t) * 1000

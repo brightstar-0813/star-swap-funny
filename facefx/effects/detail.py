@@ -102,7 +102,7 @@ class BeardEffect(DetailEffect):
     """
 
     def __init__(self, texture: DetailTexture, colors: BeardColors, strength: float = 1.0,
-                 enabled: bool = True, blur_bias: float = 0.5):
+                 enabled: bool = True, blur_bias: float = -0.25):
         super().__init__(texture, strength, enabled)
         self.colors = colors
         self.blur_bias = blur_bias
@@ -121,9 +121,12 @@ class BeardEffect(DetailEffect):
         key = (tuple(np.round(skin, 1)), chosen)
         if key != self._gain_key:
             if self.color_lab is None:
-                # The shadow keeps half of the live skin's warmth, the hair less.
-                base = adapt_color(self.colors.base, self.colors.skin, skin, chroma=0.5)
-                hair = adapt_color(self.colors.hair, self.colors.skin, skin, chroma=0.3)
+                # On the reference the beard is about as warm as the skin around it. It has
+                # to follow cooler light closely, or it turns tan. Warmer light it
+                # follows less, or it turns orange.
+                cool = float(skin[2]) < float(self.colors.skin[2])
+                base = adapt_color(self.colors.base, self.colors.skin, skin, chroma=0.85 if cool else 0.5)
+                hair = adapt_color(self.colors.hair, self.colors.skin, skin, chroma=0.7 if cool else 0.3)
             else:
                 # A chosen color is the hair as given. The shadow lies the
                 # same share of the way from skin to hair as in the reference,
@@ -144,7 +147,7 @@ class BeardEffect(DetailEffect):
         return self._gains
 
     def factor(self, maps: WarpMaps, live_skin: np.ndarray | None = None) -> np.ndarray:
-        tex = remap_pyramid(self.texture.pyramid, maps, self.blur_bias)
+        tex = remap_pyramid(self.texture.pyramid, maps, self.blur_bias, between=True)
         blend, boost = split_strength(self.strength)
         hair, shadow, alpha = tex[..., 0], tex[..., 1], tex[..., 2] * blend
         if boost > 1.0:

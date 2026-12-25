@@ -65,3 +65,20 @@ def test_strength_above_one_boosts_instead_of_blending():
     assert split_strength(0.5) == (0.5, 1.0)
     assert split_strength(1.7) == (1.0, 1.7)
     assert split_strength(-1) == (0.0, 1.0)
+
+
+def test_landmarks_do_not_trail_a_moving_head():
+    from facefx.smoothing import HeadMotionFilter
+
+    rng = np.random.default_rng(3)
+    face = rng.uniform(-100, 100, (478, 3)).astype(np.float32)
+    face[234, :2], face[454, :2] = (-120, 0), (120, 0)
+    f = HeadMotionFilter()
+    for i in range(30):  # 12 px per frame while turning
+        yaw = 0.02 * i
+        turn = np.array([[np.cos(yaw), 0, np.sin(yaw)], [0, 1, 0], [-np.sin(yaw), 0, np.cos(yaw)]], np.float32)
+        now = face @ turn.T + np.array([300 + 12 * i, 300, 0], np.float32)
+        out = f(now, i / 24)
+    assert np.abs(out[:, :2] - now[:, :2]).max() < 1.0
+    still = [f(now + rng.normal(0, 0.4, now.shape).astype(np.float32), (30 + i) / 24) for i in range(60)]
+    assert np.std([s[4, 0] for s in still[20:]]) < 0.24  # raw jitter std is 0.4; a webcam gives 0.2 to 0.35

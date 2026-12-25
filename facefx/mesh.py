@@ -110,15 +110,31 @@ class MeshMapper:
         return WarpMaps(map_x, map_y, (x0, y0, x1, y1), scale)
 
 
-def remap_pyramid(pyr: list[np.ndarray], maps: WarpMaps, blur_bias: float = 0.0) -> np.ndarray:
+def remap_pyramid(pyr: list[np.ndarray], maps: WarpMaps, blur_bias: float = 0.0,
+                  between: bool = False) -> np.ndarray:
     """Sample the pyramid level closest to the live scale; outside the mesh gives 0.
 
     `blur_bias` (in octaves) picks a softer level, for fine texture that would
-    look sharper than a soft webcam picture around it.
+    look sharper than a soft webcam picture around it. With `between` the two
+    closest levels are mixed, so the texture does not jump in sharpness when
+    the face moves nearer or further away.
     """
+    if between and maps.scale > 0:
+        exact = float(np.clip(np.log2(1.0 / maps.scale) + blur_bias, 0, len(pyr) - 1))
+        low = int(exact)
+        part = exact - low
+        if part < 0.05 or low + 1 >= len(pyr):
+            return _sample_level(pyr, low, maps)
+        if part > 0.95:
+            return _sample_level(pyr, low + 1, maps)
+        return cv2.addWeighted(_sample_level(pyr, low, maps), 1.0 - part, _sample_level(pyr, low + 1, maps), part, 0.0)
     level = 0
     if maps.scale > 0:
         level = int(np.clip(np.floor(np.log2(1.0 / maps.scale) + blur_bias), 0, len(pyr) - 1))
+    return _sample_level(pyr, level, maps)
+
+
+def _sample_level(pyr: list[np.ndarray], level: int, maps: WarpMaps) -> np.ndarray:
     f = 0.5 ** level
     # pyrDown maps pixel centre x to (x + 0.5) / 2 - 0.5.
     mx = (maps.map_x + 0.5) * f - 0.5

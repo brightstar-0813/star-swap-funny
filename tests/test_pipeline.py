@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 
@@ -152,17 +153,74 @@ def test_iris_rim_gets_darker_than_its_middle(run):
         assert after < before - 2, (before, after)
 
 
-def test_hair_edge_matte_finds_strands_on_light_background():
+def test_hair_share_follows_strands_and_skips_the_wall():
     from facefx.effects.hair import HairRecolor
     size = 100
-    L = np.full((size, size), 80.0, np.float32)
-    mask = np.zeros((size, size), np.float32)
-    mask[60:, :] = 1.0
-    L[60:, :] = 12.0
-    L[50:60, 50] = 12.0  # a strand sticking out of the mask
-    matte = HairRecolor._edge_matte(L, mask, 12.0, size)
-    assert matte[54, 50] > 0.5 and matte[57, 50] > 0.8
-    assert matte[54, 20] < 0.05  # background next to it
-    assert matte[5, 50] < 0.05  # far from the hair
-    dark = np.where(L > 50, 18.0, L).astype(np.float32)  # dark wall: cannot tell
-    assert HairRecolor._edge_matte(dark, mask, 12.0, size).max() < 0.05
+    luma = np.full((size, size), 150.0, np.float32)
+    conf = np.zeros((size, size), np.float32)
+    conf[60:, :] = 1.0
+    luma[60:, :] = 12.0
+    luma[56:60, 50] = 12.0  # a strand sticking out of the mask
+    share = HairRecolor._hair_share(luma, conf, 12.0, 100.0)
+    assert share[90, 50] > 0.95 and share[59, 50] > 0.3
+    assert share[58, 20] < 0.02  # wall next to it
+    assert share[5, 50] < 0.01  # far from the hair
+
+
+@pytest.mark.parametrize("black", [0, 3, 12])
+def test_near_black_hair_gets_no_color_errors(black):
+    """Webcam hair in harsh light: nearly black, blocky, with stray color. It came out green with copper edges."""
+    from facefx.effects.hair import HairRecolor
+    rng = np.random.default_rng(0)
+    skin = np.array([110, 130, 175], np.float32)  # BGR
+    mix = np.clip((np.arange(200) - 95) / 10.0, 0, 1)[:, None, None]  # soft hairline
+    img = (1 - mix) * black + mix * skin + np.zeros((200, 200, 3))
+    blocks = np.kron(rng.integers(0, 6, (25, 25, 3)), np.ones((8, 8, 1)))  # compression color blocks
+    img = np.clip(img + blocks * (1 - mix), 0, 255).astype(np.uint8)
+    conf = np.repeat(1.0 - np.clip((np.arange(200) - 92) / 12.0, 0, 1)[:, None], 200, 1).astype(np.float32)
+    out = img.copy()
+    live_skin = to_lab(skin[None, None].astype(np.uint8))[0, 0]
+    HairRecolor(np.array([15.6, 3.5, 5.5]), np.array([9.6, 2.3, 3.1]), 1.1,
+                ref_skin=np.array([63.7, 16.2, 17.6], np.float32)).apply(out, conf, live_skin)
+    d = out.astype(int) - img.astype(int)
+    assert d.min() >= 0 and d.max() < 45
+    hair = d[:80].reshape(-1, 3)
+    assert hair[:, 2].mean() >= hair[:, 1].mean() >= hair[:, 0].mean()  # brown, not green
+    assert d[:80].std(axis=(0, 1)).max() < 4  # an even tint: blocks are not magnified
+    row = out.mean(axis=(1, 2))
+    assert (np.diff(row[85:115]) > -1.0).all()  # dark to light without a line in between
+
+
+def test_light_hair_has_strands_dark_roots_and_no_glow():
+    from facefx.effects.hair import HairRecolor
+    rng = np.random.default_rng(0)
+    img = np.full((240, 240, 3), 150, np.uint8)
+    conf = np.zeros((240, 240), np.float32)
+    cv2.circle(conf, (120, 120), 90, 1.0, -1)
+    img[conf > 0] = np.clip(8 + 3 * rng.standard_normal((int(conf.sum()), 3)), 0, 255)
+    blond = to_lab(np.array([[[0x5c, 0x89, 0xa8]]], np.uint8))[0, 0]
+    light = {}
+    for name, skin_l in (("bright", 65.0), ("dim", 40.0)):
+        out = img.copy()
+        HairRecolor(blond, np.array([15.0, 3.0, 4.0]), 1.0).apply(
+            out, conf, np.array([skin_l, 12.0, 8.0], np.float32))
+        light[name] = to_lab(out)[..., 0]
+    middle, rim = light["bright"][100:140, 100:140], light["bright"][115:125, 34:42]
+    assert middle.mean() > 40 and rim.mean() < 0.85 * middle.mean()  # roots and edges darker, never a bright rim
+    assert light["dim"][100:140, 100:140].mean() < 0.75 * middle.mean()  # follows the room
+
+
+def test_photo_strands_do_not_carry_the_photo_outline():
+    from facefx.effects.hair import StrandMap
+    pts = np.zeros((478, 3), np.float32)
+    pts[:, 0], pts[:, 1] = np.linspace(100, 300, 478), np.linspace(300, 380, 478)
+    pts[R.FACE_LEFT_EDGE, :2], pts[R.FACE_RIGHT_EDGE, :2] = (50, 300), (350, 300)
+    img = np.full((400, 400, 3), 200, np.uint8)
+    conf = np.zeros((400, 400), np.float32)
+    cv2.circle(conf, (200, 150), 110, 1.0, -1)
+    img[conf > 0] = 15
+    img[145:148, 150:250] = 40  # one strand
+    tex = StrandMap(img, conf, pts).texture
+    yy, xx = np.mgrid[:tex.shape[0], :tex.shape[1]]
+    away = np.abs(yy - 146) > 20
+    assert tex.max() > 1.0 and np.abs(tex[away]).max() < 0.2 * tex.max()

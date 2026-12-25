@@ -14,7 +14,7 @@ import numpy as np
 from mediapipe.tasks.python import BaseOptions, vision
 
 from facefx.models import FACE_LANDMARKER, HAIR_SEGMENTER, model_path
-from facefx.smoothing import OneEuroFilter
+from facefx.smoothing import HeadMotionFilter
 
 
 @contextlib.contextmanager
@@ -66,7 +66,8 @@ class FaceTracker:
             self._landmarker = vision.FaceLandmarker.create_from_options(options)
         self._video = mode == "video"
         self._last_ts = -1
-        self._filter = OneEuroFilter(min_cutoff=min_cutoff, beta=beta) if self._video else None
+        self._frames = 0
+        self._filter = HeadMotionFilter(min_cutoff=min_cutoff, beta=beta) if self._video else None
 
     def detect(self, frame_bgr: np.ndarray, timestamp_ms: int | None = None) -> np.ndarray | None:
         image = _to_mp_image(frame_bgr)
@@ -76,7 +77,10 @@ class FaceTracker:
             # VIDEO mode rejects timestamps that do not increase.
             timestamp_ms = max(int(timestamp_ms), self._last_ts + 1)
             self._last_ts = timestamp_ms
-            result = self._landmarker.detect_for_video(image, timestamp_ms)
+            # MediaPipe smooths video landmarks by their timestamps, which makes them
+            # trail the face. Frames a second apart get almost none of that.
+            self._frames += 1
+            result = self._landmarker.detect_for_video(image, self._frames * 1000)
         else:
             result = self._landmarker.detect(image)
 

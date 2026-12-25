@@ -27,7 +27,7 @@ color = ""          # e.g. "#4f6e3f"; bright values such as "#5fb05f" look like 
 
 [beard]             # stubble and mustache copied from the reference
 enabled = true
-strength = 0.8
+strength = 1.6
 color = ""          # e.g. "#2a1d16" dark brown, "#9c6b3c" ginger, "#8c8a86" gray
 
 [brows]             # eyebrow shape from the reference; they also take the hair color
@@ -108,8 +108,8 @@ bridge = 0.0        # light nose bridge with shaded sides
 cheeks = 0.0        # hollow under the cheekbones
 
 [lip_color]         # lip color of target.png (key 9)
-enabled = false
-strength = 0.6
+enabled = true
+strength = 0.9
 color = ""          # e.g. "#b5626c" rose, "#a3303b" red
 
 [picture]           # the whole picture, after the effects; 0 leaves it alone, range -1 to 1
@@ -119,6 +119,6 @@ warmth = 0.0        # negative = cooler (bluer), positive = warmer
 saturation = 0.0    # -1 = black and white
 skin_detail = 0.0   # negative = smoother skin, positive = sharper skin texture
 
-[smoothing]         # landmark jitter filter; raise min_cutoff if effects lag behind fast moves
+[smoothing]         # landmark jitter filter; it does not delay head movement, only expression
 min_cutoff = 1.0
 beta = 0.02
